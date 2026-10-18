@@ -1,0 +1,221 @@
+CREATE DATABASE IF NOT EXISTS resort_reservation
+    CHARACTER SET utf8mb4
+    COLLATE utf8mb4_unicode_ci;
+
+USE resort_reservation;
+
+CREATE TABLE users (
+    id BIGINT UNSIGNED AUTO_INCREMENT PRIMARY KEY,
+    full_name VARCHAR(150) NOT NULL,
+    email VARCHAR(190) NOT NULL,
+    phone VARCHAR(30) NOT NULL,
+    password_hash VARCHAR(255) NOT NULL,
+    role ENUM('guest', 'staff', 'manager') NOT NULL DEFAULT 'guest',
+    phone_verified_at DATETIME NULL,
+    account_status ENUM('pending_verification', 'active', 'suspended')
+        NOT NULL DEFAULT 'pending_verification',
+    must_change_password BOOLEAN NOT NULL DEFAULT FALSE,
+    created_by BIGINT UNSIGNED NULL,
+    last_login_at DATETIME NULL,
+    created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    updated_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP
+        ON UPDATE CURRENT_TIMESTAMP,
+    CONSTRAINT uq_users_email UNIQUE (email),
+    CONSTRAINT uq_users_phone UNIQUE (phone),
+    CONSTRAINT fk_users_created_by FOREIGN KEY (created_by)
+        REFERENCES users(id) ON DELETE SET NULL,
+    INDEX idx_users_role_status (role, account_status)
+) ENGINE=InnoDB;
+
+CREATE TABLE phone_verifications (
+    id BIGINT UNSIGNED AUTO_INCREMENT PRIMARY KEY,
+    user_id BIGINT UNSIGNED NOT NULL,
+    otp_hash VARCHAR(255) NOT NULL,
+    expires_at DATETIME NOT NULL,
+    verified_at DATETIME NULL,
+    attempts TINYINT UNSIGNED NOT NULL DEFAULT 0,
+    created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    CONSTRAINT fk_phone_verifications_user FOREIGN KEY (user_id)
+        REFERENCES users(id) ON DELETE CASCADE,
+    INDEX idx_phone_verifications_user_created (user_id, created_at),
+    INDEX idx_phone_verifications_expiry (expires_at, verified_at)
+) ENGINE=InnoDB;
+
+CREATE TABLE login_attempts (
+    id BIGINT UNSIGNED AUTO_INCREMENT PRIMARY KEY,
+    identity_hash CHAR(64) NOT NULL,
+    ip_hash CHAR(64) NOT NULL,
+    succeeded BOOLEAN NOT NULL DEFAULT FALSE,
+    decision ENUM('allow', 'throttle', 'deny') NOT NULL DEFAULT 'allow',
+    risk_score TINYINT UNSIGNED NOT NULL DEFAULT 0,
+    attempted_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    INDEX idx_login_identity_attempted (identity_hash, succeeded, attempted_at),
+    INDEX idx_login_ip_attempted (ip_hash, succeeded, attempted_at),
+    INDEX idx_login_ip_decision_attempted (ip_hash, decision, attempted_at)
+) ENGINE=InnoDB;
+
+CREATE TABLE login_devices (
+    id BIGINT UNSIGNED AUTO_INCREMENT PRIMARY KEY,
+    user_id BIGINT UNSIGNED NOT NULL,
+    token_hash CHAR(64) NOT NULL,
+    created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    last_used_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    expires_at DATETIME NOT NULL,
+    revoked_at DATETIME NULL,
+    CONSTRAINT uq_login_devices_token UNIQUE (token_hash),
+    CONSTRAINT fk_login_devices_user FOREIGN KEY (user_id)
+        REFERENCES users(id) ON DELETE CASCADE,
+    INDEX idx_login_devices_user_active (user_id, revoked_at, expires_at)
+) ENGINE=InnoDB;
+
+CREATE TABLE security_events (
+    id BIGINT UNSIGNED AUTO_INCREMENT PRIMARY KEY,
+    alert_key CHAR(64) NOT NULL,
+    severity ENUM('medium', 'high', 'critical') NOT NULL,
+    event_type VARCHAR(60) NOT NULL,
+    ip_hash CHAR(64) NOT NULL,
+    identity_hash CHAR(64) NULL,
+    details JSON NULL,
+    occurrences INT UNSIGNED NOT NULL DEFAULT 1,
+    first_seen_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    last_seen_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    CONSTRAINT uq_security_events_alert_key UNIQUE (alert_key),
+    INDEX idx_security_events_severity_last_seen (severity, last_seen_at)
+) ENGINE=InnoDB;
+
+CREATE TABLE accommodation_types (
+    id BIGINT UNSIGNED AUTO_INCREMENT PRIMARY KEY,
+    name VARCHAR(100) NOT NULL,
+    description TEXT NULL,
+    active BOOLEAN NOT NULL DEFAULT TRUE,
+    created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    CONSTRAINT uq_accommodation_types_name UNIQUE (name)
+) ENGINE=InnoDB;
+
+CREATE TABLE accommodations (
+    id BIGINT UNSIGNED AUTO_INCREMENT PRIMARY KEY,
+    type_id BIGINT UNSIGNED NOT NULL,
+    name VARCHAR(150) NOT NULL,
+    description TEXT NULL,
+    capacity INT UNSIGNED NOT NULL,
+    price DECIMAL(10,2) NOT NULL,
+    pricing_unit ENUM('hour', 'day', 'night') NOT NULL DEFAULT 'day',
+    operational_status ENUM('active', 'maintenance', 'inactive')
+        NOT NULL DEFAULT 'active',
+    created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    updated_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP
+        ON UPDATE CURRENT_TIMESTAMP,
+    CONSTRAINT fk_accommodations_type FOREIGN KEY (type_id)
+        REFERENCES accommodation_types(id) ON DELETE RESTRICT,
+    CONSTRAINT chk_accommodations_capacity CHECK (capacity > 0),
+    CONSTRAINT chk_accommodations_price CHECK (price >= 0),
+    INDEX idx_accommodations_type_status (type_id, operational_status)
+) ENGINE=InnoDB;
+
+CREATE TABLE accommodation_images (
+    id BIGINT UNSIGNED AUTO_INCREMENT PRIMARY KEY,
+    accommodation_id BIGINT UNSIGNED NOT NULL,
+    image_path VARCHAR(500) NOT NULL,
+    alt_text VARCHAR(255) NULL,
+    sort_order INT NOT NULL DEFAULT 0,
+    CONSTRAINT fk_accommodation_images_accommodation
+        FOREIGN KEY (accommodation_id)
+        REFERENCES accommodations(id) ON DELETE CASCADE,
+    INDEX idx_accommodation_images_order (accommodation_id, sort_order)
+) ENGINE=InnoDB;
+
+CREATE TABLE reservations (
+    id BIGINT UNSIGNED AUTO_INCREMENT PRIMARY KEY,
+    reference_code VARCHAR(32) NOT NULL,
+    guest_id BIGINT UNSIGNED NOT NULL,
+    accommodation_id BIGINT UNSIGNED NOT NULL,
+    starts_at DATETIME NOT NULL,
+    ends_at DATETIME NOT NULL,
+    guest_count INT UNSIGNED NOT NULL,
+    unit_price DECIMAL(10,2) NOT NULL,
+    pricing_unit ENUM('hour', 'day', 'night') NOT NULL,
+    total_price DECIMAL(10,2) NOT NULL,
+    cancellation_fee DECIMAL(10,2) NOT NULL DEFAULT 0,
+    cancellation_policy_snapshot TEXT NULL,
+    status ENUM('pending', 'confirmed', 'cancelled', 'completed', 'no_show')
+        NOT NULL DEFAULT 'pending',
+    cancellation_reason TEXT NULL,
+    cancelled_at DATETIME NULL,
+    created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    updated_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP
+        ON UPDATE CURRENT_TIMESTAMP,
+    CONSTRAINT uq_reservations_reference UNIQUE (reference_code),
+    CONSTRAINT fk_reservations_guest FOREIGN KEY (guest_id)
+        REFERENCES users(id) ON DELETE RESTRICT,
+    CONSTRAINT fk_reservations_accommodation FOREIGN KEY (accommodation_id)
+        REFERENCES accommodations(id) ON DELETE RESTRICT,
+    CONSTRAINT chk_reservations_dates CHECK (ends_at > starts_at),
+    CONSTRAINT chk_reservations_guests CHECK (guest_count > 0),
+    CONSTRAINT chk_reservations_prices
+        CHECK (unit_price >= 0 AND total_price >= 0 AND cancellation_fee >= 0),
+    INDEX idx_reservations_availability
+        (accommodation_id, status, starts_at, ends_at),
+    INDEX idx_reservations_guest_created (guest_id, created_at)
+) ENGINE=InnoDB;
+
+CREATE TABLE payments (
+    id BIGINT UNSIGNED AUTO_INCREMENT PRIMARY KEY,
+    reservation_id BIGINT UNSIGNED NOT NULL,
+    amount DECIMAL(10,2) NOT NULL,
+    payment_type ENUM('deposit', 'balance', 'full_payment') NOT NULL,
+    method VARCHAR(50) NULL,
+    status ENUM('pending', 'under_review', 'verified', 'rejected', 'refunded')
+        NOT NULL DEFAULT 'pending',
+    provider_reference VARCHAR(150) NULL,
+    verified_by BIGINT UNSIGNED NULL,
+    verified_at DATETIME NULL,
+    created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    CONSTRAINT fk_payments_reservation FOREIGN KEY (reservation_id)
+        REFERENCES reservations(id) ON DELETE RESTRICT,
+    CONSTRAINT fk_payments_verified_by FOREIGN KEY (verified_by)
+        REFERENCES users(id) ON DELETE SET NULL,
+    CONSTRAINT chk_payments_amount CHECK (amount > 0),
+    INDEX idx_payments_reservation_status (reservation_id, status),
+    INDEX idx_payments_provider_reference (provider_reference)
+) ENGINE=InnoDB;
+
+CREATE TABLE reservation_history (
+    id BIGINT UNSIGNED AUTO_INCREMENT PRIMARY KEY,
+    reservation_id BIGINT UNSIGNED NOT NULL,
+    performed_by BIGINT UNSIGNED NULL,
+    action VARCHAR(50) NOT NULL,
+    old_values JSON NULL,
+    new_values JSON NULL,
+    details TEXT NULL,
+    created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    CONSTRAINT fk_reservation_history_reservation
+        FOREIGN KEY (reservation_id)
+        REFERENCES reservations(id) ON DELETE RESTRICT,
+    CONSTRAINT fk_reservation_history_user FOREIGN KEY (performed_by)
+        REFERENCES users(id) ON DELETE SET NULL,
+    INDEX idx_reservation_history_created (reservation_id, created_at)
+) ENGINE=InnoDB;
+
+CREATE TABLE maintenance_records (
+    id BIGINT UNSIGNED AUTO_INCREMENT PRIMARY KEY,
+    accommodation_id BIGINT UNSIGNED NOT NULL,
+    reported_by BIGINT UNSIGNED NULL,
+    description TEXT NOT NULL,
+    status ENUM('reported', 'in_progress', 'completed')
+        NOT NULL DEFAULT 'reported',
+    started_at DATETIME NULL,
+    completed_at DATETIME NULL,
+    created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    CONSTRAINT fk_maintenance_accommodation FOREIGN KEY (accommodation_id)
+        REFERENCES accommodations(id) ON DELETE RESTRICT,
+    CONSTRAINT fk_maintenance_reported_by FOREIGN KEY (reported_by)
+        REFERENCES users(id) ON DELETE SET NULL,
+    INDEX idx_maintenance_accommodation_status (accommodation_id, status)
+) ENGINE=InnoDB;
+
+CREATE TABLE system_settings (
+    setting_key VARCHAR(100) PRIMARY KEY,
+    setting_value VARCHAR(500) NOT NULL,
+    updated_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP
+        ON UPDATE CURRENT_TIMESTAMP
+) ENGINE=InnoDB;
