@@ -4,7 +4,7 @@ declare(strict_types=1);
 require dirname(__DIR__) . '/api/bootstrap.php';
 
 if (PHP_SAPI !== 'cli') {
-    fwrite(STDERR, "This command can only run from the command line.\n");
+    fwrite(STDERR, "This command can only run frpm the command line.\n");
     exit(1);
 }
 
@@ -14,6 +14,7 @@ if (getenv('RESORT_ENV') !== 'development') {
         "Demo accounts can only be created when RESORT_ENV=development.\n"
     );
     exit(1);
+    
 }
 
 $accounts = [
