@@ -297,6 +297,12 @@ export default function Guest({ mobile = false }) {
             </a>
           </>
         )}
+         </div>
+
+      <div className="guest-access-links">
+        <a className="button secondary small" href="#/manager">
+          Manager Login
+        </a>
       </div>
 
       <form
