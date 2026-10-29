@@ -21,7 +21,7 @@ export const rooms = [
     rate: 2800,
     description: "Queen bed · Private bathroom · Garden view",
     image:
-      "https://images.unsplash.com/photo-1611892440504-42a792e24d32?auto=format&fit=crop&w=1200&q=85",
+      "images/Garden Room A.jpg",
   },
   {
     id: "family-room-b",
@@ -32,7 +32,7 @@ export const rooms = [
     rate: 4200,
     description: "Two double beds · Private bathroom",
     image:
-      "https://images.unsplash.com/photo-1590490360182-c33d57733427?auto=format&fit=crop&w=1200&q=85",
+      "images/Family Room B.jpg",
   },
   {
     id: "garden-gazebo",
@@ -43,7 +43,7 @@ export const rooms = [
     rate: 1500,
     description: "Covered seating · Outdoor area",
     image:
-      "https://images.unsplash.com/photo-1616486338812-3dadae4b4ace?auto=format&fit=crop&w=1200&q=85",
+      "images/Garden Lounge.jpg",
   },
   {
     id: "picnic-spot-a",
@@ -52,9 +52,9 @@ export const rooms = [
     category: "Lounge room",
     capacity: 4,
     rate: 900,
-    description: "Picnic table · Shaded open-air setting",
+    description: "Picnic table · Shaded open air setting",
     image:
-      "https://images.unsplash.com/photo-1497250681960-ef046c08a56e?auto=format&fit=crop&w=1200&q=85",
+      "images/Picnic Spot A.jpg",
   },
   {
     id: "palm-cottage",
@@ -65,7 +65,7 @@ export const rooms = [
     rate: 3800,
     description: "Private cottage · Two double beds · Veranda",
     image:
-      "https://images.unsplash.com/photo-1449158743715-0a90ebb6d2d8?auto=format&fit=crop&w=1200&q=85",
+      "images/Palm Cottage.jpg",
   },
 ];
 
