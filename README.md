@@ -133,7 +133,7 @@ These migrations add the email-verification column/table, account identifier blo
 
 Guest sign-up is available now and creates an active account in MySQL without sending email. The sign-up page displays a note that email verification is temporarily disabled. New accounts are limited to ten sign-up attempts per IP per hour.
 
-Email verification code generation and sending remain available for later. To enable them, set `RESORT_EMAIL_VERIFICATION_ENABLED=true` and configure every `RESORT_MAIL_*` setting. Verification codes expire after 15 minutes, allow at most five guesses, and are rate-limited per account and IP. For Gmail SMTP, enable 2-Step Verification on the sender account, create a Google App Password, and put that app password in `.env` as `RESORT_MAIL_PASSWORD`; do not use the account's normal Gmail password. The provided sender address is the default in `.env.example` and can be changed to the resort's official sender later. Never commit `.env` or share the app password.
+Email verification code generation and sending remain available for later. To enable them, set `RESORT_EMAIL_VERIFICATION_ENABLED=true` and configure every `RESORT_MAIL_*` setting with a dedicated sender account. Verification codes expire after 15 minutes, allow at most five guesses, and are rate-limited per account and IP. For Gmail SMTP, enable 2-Step Verification on the sender account, create a Google App Password, and put that app password in `.env` as `RESORT_MAIL_PASSWORD`; do not use the account's normal Gmail password. The example SMTP username and sender address are intentionally blank to avoid using a personal account by default. Never commit `.env` or share the app password.
 
 ## Authentication security notes
 
