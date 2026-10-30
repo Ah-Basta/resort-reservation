@@ -6,7 +6,7 @@
   "scripts": {
     "dev": "vite",
     "build": "vite build",
-    "build:hosting": "npm run build && mkdir -p dist/api && cp -R api/. dist/api/",
+    "build:hosting": "composer install --no-dev --no-interaction --optimize-autoloader && npm run build && mkdir -p dist/api dist/images && cp -R api/. dist/api/ && cp -R vendor dist/vendor && cp -R images/. dist/images/",
     "preview": "vite preview"
   },
   "dependencies": {

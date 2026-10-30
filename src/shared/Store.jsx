@@ -71,6 +71,7 @@ export const rooms = [
 
 const initialState = {
   bookings: [],
+  theme: "light",
 
   availability: {
     "2026-11-07:picnic-spot-a": "Unavailable",
@@ -154,8 +155,10 @@ function readInitialState() {
 export function ResortProvider({ children }) {
   const [state, setState] = useState(readInitialState);
   const [storageError, setStorageError] = useState("");
+  const theme = state.theme === "dark" ? "dark" : "light";
 
   useEffect(() => {
+    document.documentElement.dataset.theme = theme;
     try {
       window.localStorage.setItem(
         STORAGE_KEY,
@@ -168,7 +171,14 @@ export function ResortProvider({ children }) {
         "Browser storage is unavailable. Changes will last only for this session."
       );
     }
-  }, [state]);
+  }, [state, theme]);
+
+  function setTheme(nextTheme) {
+    setState((current) => ({
+      ...current,
+      theme: nextTheme === "dark" ? "dark" : "light",
+    }));
+  }
 
   function isAvailable(
     roomId,
@@ -352,6 +362,8 @@ export function ResortProvider({ children }) {
     <StoreContext.Provider
       value={{
         ...state,
+        theme,
+        setTheme,
         storageError,
         isAvailable,
         saveBooking,
@@ -400,7 +412,7 @@ export function downloadCSV(bookings, filename) {
   const rows = bookings.map((booking) => [
     booking.id,
     `${booking.firstName} ${booking.lastName}`,
-    roomById(booking.roomId)?.name || "",
+    booking.roomName || roomById(booking.roomId)?.name || "",
     booking.arrival,
     booking.departure,
     booking.guests,

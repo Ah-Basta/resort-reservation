@@ -1,6 +1,7 @@
 import { useState } from "react";
 import {
   addDays,
+  localToday,
   roomById,
   rooms,
   useResort,
@@ -22,7 +23,7 @@ function AvailabilityEditor() {
     saveAvailability,
   } = useResort();
 
-  const [date, setDate] = useState("2026-11-07");
+  const [date, setDate] = useState(localToday);
   const [draft, setDraft] = useState({});
   const [message, setMessage] = useState("");
 
@@ -324,9 +325,6 @@ export default function Staff() {
             </section>
           )}
 
-          <div className="section-gap">
-            <AvailabilityEditor />
-          </div>
         </>
       )}
 

@@ -205,7 +205,7 @@ function require_role(string ...$roles): array
     }
 
     $query = database()->prepare(
-        "SELECT id, full_name, email, role, account_status, must_change_password
+        "SELECT id, full_name, email, phone, role, account_status, must_change_password
          FROM users WHERE id = :id"
     );
     $query->execute(['id' => $user['id']]);
@@ -224,6 +224,7 @@ function require_role(string ...$roles): array
         'id' => (int) $account['id'],
         'full_name' => $account['full_name'],
         'email' => $account['email'],
+        'phone' => $account['phone'],
         'role' => $account['role'],
         'must_change_password' => (bool) $account['must_change_password'],
     ];
@@ -244,6 +245,7 @@ function public_user(array $user): array
         'id' => (int) $user['id'],
         'full_name' => $user['full_name'],
         'email' => $user['email'],
+        'phone' => $user['phone'] ?? '',
         'role' => $user['role'],
         'must_change_password' => (bool) $user['must_change_password'],
     ];

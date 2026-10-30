@@ -1,0 +1,9 @@
+{
+    "name": "glenaldrick-orido/resort-reservation",
+    "description": "Resort reservation portal and API",
+    "type": "project",
+    "license": "proprietary",
+    "require": {
+        "phpmailer/phpmailer": "^6.10"
+    }
+}

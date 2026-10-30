@@ -12,52 +12,67 @@ export function Layout({
   onNavigate,
   mobile = false,
   workspaceName = "Sign in or sign up",
+  accountName,
 }) {
   const { storageError } = useResort();
 
   const items =
     role === "Guest"
-    ? [["availability", "Find a stay"]]
+      ? []
       : role === "Staff"
         ? [
             ["reservations", "Reservations"],
             ["availability", "Availability"],
           ]
         : [
-            ["overview", "Overview"],
+            ["manage", "Manage"],
             ["reports", "Reports"],
           ];
 
   return (
     <div className={mobile ? "app phone-app" : "app"}>
-      <header className="site-header">
+      <header className={`site-header${role === "Guest" ? " sticky-header" : ""}`}>
         <div className="header-inner">
-          <div className="brand">
+          <a className="brand" href="#/guest">
             <strong>Resort Online Reservation</strong>
             <span>and Booking System</span>
-          </div>
+          </a>
 
-          <nav aria-label={`${role} navigation`}>
-            {items.map(([key, label]) => (
-              <button
-                key={key}
-                type="button"
-                className={`nav-link ${
-                  active === key ? "active" : ""
-                }`}
-                aria-current={
-                  active === key ? "page" : undefined
-                }
-                onClick={() => onNavigate(key)}
+          {items.length > 0 && (
+            <nav aria-label={`${role} navigation`}>
+              {items.map(([key, label]) => (
+                <button
+                  key={key}
+                  type="button"
+                  className={`nav-link ${
+                    active === key ? "active" : ""
+                  }`}
+                  aria-current={
+                    active === key ? "page" : undefined
+                  }
+                  onClick={() => onNavigate(key)}
+                >
+                  {label}
+                </button>
+              ))}
+            </nav>
+          )}
+
+          {workspaceName &&
+            (role === "Guest" ? (
+              <a
+                className="workspace-name account-link"
+                href="#/guest-login"
+                aria-label={`Open account settings for ${accountName || workspaceName}`}
+                title={accountName || workspaceName}
               >
-                {label}
-              </button>
+                {workspaceName}
+              </a>
+            ) : (
+              <span className="workspace-name">
+                {role === "Guest" ? workspaceName : `${role} workspace`}
+              </span>
             ))}
-          </nav>
-
-          <span className="workspace-name">
-            {role === "Guest" ? workspaceName : `${role} workspace`}
-          </span>
         </div>
       </header>
 
@@ -200,7 +215,7 @@ export function ReservationTable({
               </td>
 
               <td>
-                {roomById(booking.roomId)?.name}
+                {booking.roomName || roomById(booking.roomId)?.name || "—"}
               </td>
 
               <td>

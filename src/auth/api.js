@@ -56,6 +56,24 @@ export async function apiPost(path, data = {}) {
   return response;
 }
 
+export async function apiPostForm(path, formData) {
+  if (!csrfToken) {
+    await getSession();
+  }
+
+  return readResponse(
+    await fetch(`/api/${path}`, {
+      method: "POST",
+      credentials: "same-origin",
+      headers: {
+        Accept: "application/json",
+        "X-CSRF-Token": csrfToken,
+      },
+      body: formData,
+    })
+  );
+}
+
 export async function apiGet(path) {
   return readResponse(
     await fetch(`/api/${path}`, {

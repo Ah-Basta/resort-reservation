@@ -4,18 +4,24 @@ import GuestPhone from "./guest-phone/GuestPhone";
 import {
   GuestRegistration,
   GuestPortal,
-  ManagerPortal,
-  StaffPortal,
+  SignInPortal,
+  ManagerWorkspace,
+  StaffWorkspace,
 } from "./auth/Access";
 
 const routes = {
   "/guest": Guest,
   "/guest-phone": GuestPhone,
   "/guest-register": GuestRegistration,
+  "/sign-in": SignInPortal,
   "/guest-login": GuestPortal,
-  "/staff": StaffPortal,
-  "/staff-login": StaffPortal,
-  "/manager": ManagerPortal,
+  "/staff": SignInPortal,
+  "/staff-login": SignInPortal,
+  "/staff/app": StaffWorkspace,
+  "/manager": SignInPortal,
+  "/manager/app": ManagerWorkspace,
+  "/system-admin": SignInPortal,
+  "/system-admin/app": ManagerWorkspace,
 };
 
 export default function App() {

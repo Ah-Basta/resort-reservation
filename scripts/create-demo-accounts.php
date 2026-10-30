@@ -23,21 +23,21 @@ $accounts = [
         'email' => 'demo.guest@example.test',
         'phone' => '+15550001001',
         'role' => 'guest',
-        'phone_verified' => true,
+        'email_verified' => true,
     ],
     [
         'full_name' => 'Demo Staff',
         'email' => 'demo.staff@example.test',
         'phone' => '+15550001002',
         'role' => 'staff',
-        'phone_verified' => false,
+        'email_verified' => false,
     ],
     [
         'full_name' => 'Demo Manager',
         'email' => 'demo.manager@example.test',
         'phone' => '+15550001003',
         'role' => 'manager',
-        'phone_verified' => false,
+        'email_verified' => false,
     ],
 ];
 
@@ -63,11 +63,11 @@ foreach ($accounts as $account) {
 $passwords = [];
 $insert = $pdo->prepare(
     'INSERT INTO users
-        (full_name, email, phone, password_hash, role, phone_verified_at,
+        (full_name, email, phone, password_hash, role, email_verified_at,
          account_status, must_change_password)
      VALUES
         (:full_name, :email, :phone, :password_hash, :role,
-         :phone_verified_at, \'active\', 1)'
+         :email_verified_at, \'active\', 1)'
 );
 
 try {
@@ -81,7 +81,7 @@ try {
             'phone' => $account['phone'],
             'password_hash' => password_hash_bcrypt($temporaryPassword),
             'role' => $account['role'],
-            'phone_verified_at' => $account['phone_verified']
+            'email_verified_at' => $account['email_verified']
                 ? date('Y-m-d H:i:s')
                 : null,
         ]);
@@ -103,4 +103,4 @@ foreach ($accounts as $account) {
             . "  Temporary password (shown once): {$passwords[$account['role']]}\n"
     );
 }
-fwrite(STDOUT, "Demo guest is locally marked phone-verified; no SMS was sent.\n");
+fwrite(STDOUT, "Demo guest is locally marked email-verified; no verification email was sent.\n");

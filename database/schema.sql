@@ -8,11 +8,11 @@ CREATE TABLE users (
     id BIGINT UNSIGNED AUTO_INCREMENT PRIMARY KEY,
     full_name VARCHAR(150) NOT NULL,
     email VARCHAR(190) NOT NULL,
+    email_verified_at DATETIME NULL,
     phone VARCHAR(30) NOT NULL,
     password_hash VARCHAR(255) NOT NULL,
-    role ENUM('guest', 'staff', 'manager') NOT NULL DEFAULT 'guest',
-    phone_verified_at DATETIME NULL,
-    account_status ENUM('pending_verification', 'active', 'suspended')
+    role ENUM('guest', 'staff', 'manager', 'system_admin') NOT NULL DEFAULT 'guest',
+    account_status ENUM('pending_verification', 'active', 'suspended', 'deleted')
         NOT NULL DEFAULT 'pending_verification',
     must_change_password BOOLEAN NOT NULL DEFAULT FALSE,
     created_by BIGINT UNSIGNED NULL,
@@ -27,18 +27,58 @@ CREATE TABLE users (
     INDEX idx_users_role_status (role, account_status)
 ) ENGINE=InnoDB;
 
-CREATE TABLE phone_verifications (
+CREATE TABLE account_identifier_blocks (
+    id BIGINT UNSIGNED AUTO_INCREMENT PRIMARY KEY,
+    identifier_type ENUM('email', 'phone') NOT NULL,
+    identifier_value VARCHAR(190) NOT NULL,
+    reason VARCHAR(500) NOT NULL,
+    blocked_by BIGINT UNSIGNED NULL,
+    source_user_id BIGINT UNSIGNED NULL,
+    created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    CONSTRAINT uq_account_identifier_block
+        UNIQUE (identifier_type, identifier_value),
+    CONSTRAINT fk_account_identifier_block_manager
+        FOREIGN KEY (blocked_by) REFERENCES users(id) ON DELETE SET NULL,
+    CONSTRAINT fk_account_identifier_block_user
+        FOREIGN KEY (source_user_id) REFERENCES users(id) ON DELETE SET NULL,
+    INDEX idx_account_identifier_blocks_created (created_at)
+) ENGINE=InnoDB;
+
+CREATE TABLE manager_audit_log (
+    id BIGINT UNSIGNED AUTO_INCREMENT PRIMARY KEY,
+    manager_id BIGINT UNSIGNED NULL,
+    action VARCHAR(60) NOT NULL,
+    entity_type VARCHAR(60) NOT NULL,
+    entity_id BIGINT UNSIGNED NULL,
+    details JSON NULL,
+    created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    CONSTRAINT fk_manager_audit_log_manager
+        FOREIGN KEY (manager_id) REFERENCES users(id) ON DELETE SET NULL,
+    INDEX idx_manager_audit_log_created (created_at),
+    INDEX idx_manager_audit_log_entity (entity_type, entity_id, created_at)
+) ENGINE=InnoDB;
+
+CREATE TABLE guest_registration_attempts (
+    id BIGINT UNSIGNED AUTO_INCREMENT PRIMARY KEY,
+    ip_hash CHAR(64) NOT NULL,
+    created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    INDEX idx_guest_registration_attempts_ip_created (ip_hash, created_at)
+) ENGINE=InnoDB;
+
+CREATE TABLE email_verifications (
     id BIGINT UNSIGNED AUTO_INCREMENT PRIMARY KEY,
     user_id BIGINT UNSIGNED NOT NULL,
-    otp_hash VARCHAR(255) NOT NULL,
+    verification_hash VARCHAR(255) NOT NULL,
+    request_ip_hash CHAR(64) NOT NULL,
     expires_at DATETIME NOT NULL,
     verified_at DATETIME NULL,
     attempts TINYINT UNSIGNED NOT NULL DEFAULT 0,
     created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
-    CONSTRAINT fk_phone_verifications_user FOREIGN KEY (user_id)
+    CONSTRAINT fk_email_verifications_user FOREIGN KEY (user_id)
         REFERENCES users(id) ON DELETE CASCADE,
-    INDEX idx_phone_verifications_user_created (user_id, created_at),
-    INDEX idx_phone_verifications_expiry (expires_at, verified_at)
+    INDEX idx_email_verifications_user_created (user_id, created_at),
+    INDEX idx_email_verifications_expiry (expires_at, verified_at),
+    INDEX idx_email_verifications_ip_created (request_ip_hash, created_at)
 ) ENGINE=InnoDB;
 
 CREATE TABLE login_attempts (
@@ -102,9 +142,11 @@ CREATE TABLE accommodations (
     pricing_unit ENUM('hour', 'day', 'night') NOT NULL DEFAULT 'day',
     operational_status ENUM('active', 'maintenance', 'inactive')
         NOT NULL DEFAULT 'active',
+    is_public BOOLEAN NOT NULL DEFAULT TRUE,
     created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
     updated_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP
         ON UPDATE CURRENT_TIMESTAMP,
+    CONSTRAINT uq_accommodations_name UNIQUE (name),
     CONSTRAINT fk_accommodations_type FOREIGN KEY (type_id)
         REFERENCES accommodation_types(id) ON DELETE RESTRICT,
     CONSTRAINT chk_accommodations_capacity CHECK (capacity > 0),

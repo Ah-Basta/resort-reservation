@@ -1,12 +1,10 @@
 import { useEffect, useState } from "react";
-import { getSession } from "../auth/api";
+import { apiGet, apiPost, getSession } from "../auth/api";
 import {
   addDays,
   formatDate,
   localToday,
   nights,
-  rooms,
-  useResort,
 } from "../shared/Store";
 
 import {
@@ -33,17 +31,26 @@ const formatMoney = (amount) =>
   }).format(amount);
 
 export default function Guest({ mobile = false }) {
-  const { bookings, isAvailable, saveBooking } = useResort();
+  const [rooms, setRooms] = useState([]);
   const [search, setSearch] = useState(defaultSearch);
   const [appliedSearch, setAppliedSearch] =
     useState(defaultSearch);
   const [error, setError] = useState("");
   const [guest, setGuest] = useState(null);
+  const [inventoryLoading, setInventoryLoading] = useState(true);
   const [selectedRoom, setSelectedRoom] = useState(null);
   const [bookingDates, setBookingDates] = useState(defaultSearch);
-  const [bookingPhone, setBookingPhone] = useState("");
-  const [paymentChoice, setPaymentChoice] = useState("deposit");
   const [bookingComplete, setBookingComplete] = useState(null);
+
+  async function loadAvailability(filters) {
+    const params = new URLSearchParams({
+      arrival: filters.arrival,
+      departure: filters.departure,
+      guests: filters.guests,
+    });
+    const response = await apiGet(`guest/accommodations?${params}`);
+    setRooms(response.accommodations);
+  }
 
   useEffect(() => {
     let active = true;
@@ -60,12 +67,25 @@ export default function Guest({ mobile = false }) {
       "resort-pending-guests"
     );
 
-    getSession()
-      .then(({ user }) => {
+    Promise.all([
+      getSession(),
+      apiGet(
+        `guest/accommodations?${new URLSearchParams({
+          arrival: defaultSearch.arrival,
+          departure: defaultSearch.departure,
+          guests: defaultSearch.guests,
+        })}`
+      ),
+    ])
+      .then(([{ user }, { accommodations }]) => {
         if (!active) return;
+        setRooms(accommodations);
+        setInventoryLoading(false);
         if (user?.role === "guest") {
           setGuest(user);
-          const room = rooms.find((item) => item.id === pendingRoomId);
+          const room = accommodations.find(
+            (item) => String(item.id) === pendingRoomId
+          );
           if (room) {
             setSelectedRoom(room);
             const pendingSearch = {
@@ -90,7 +110,10 @@ export default function Guest({ mobile = false }) {
         }
       })
       .catch((problem) => {
-        if (active) setError(problem.message);
+        if (active) {
+          setError(problem.message);
+          setInventoryLoading(false);
+        }
       });
 
     return () => {
@@ -105,48 +128,11 @@ export default function Guest({ mobile = false }) {
         room.category === appliedSearch.category
     )
     .filter((room) => room.capacity >= Number(appliedSearch.guests))
-    .map((room) => {
-      const available = isAvailable(
-        room.id,
-        appliedSearch.arrival,
-        appliedSearch.departure,
-        Number(appliedSearch.guests)
-      );
-
-      if (available) return { room, available, nextOpening: null };
-
-      const stayLength =
-        room.type === "Spot"
-          ? 0
-          : nights(
-              appliedSearch.arrival,
-              appliedSearch.departure
-            );
-
-      let nextOpening = null;
-
-      for (let offset = 1; offset <= 90; offset += 1) {
-        const arrival = addDays(appliedSearch.arrival, offset);
-        const departure =
-          room.type === "Spot"
-            ? arrival
-            : addDays(arrival, stayLength);
-
-        if (
-          isAvailable(
-            room.id,
-            arrival,
-            departure,
-            Number(appliedSearch.guests)
-          )
-        ) {
-          nextOpening = arrival;
-          break;
-        }
-      }
-
-      return { room, available, nextOpening };
-    })
+    .map((room) => ({
+      room,
+      available: room.available,
+      nextOpening: room.next_opening,
+    }))
     .filter(({ available, nextOpening }) => {
       if (appliedSearch.availability === "available") {
         return available;
@@ -166,7 +152,7 @@ export default function Guest({ mobile = false }) {
     }));
   }
 
-  function checkAvailability(event) {
+  async function checkAvailability(event) {
     event.preventDefault();
     setError("");
 
@@ -178,10 +164,18 @@ export default function Guest({ mobile = false }) {
       return;
     }
 
-    setAppliedSearch({ ...search });
+    setInventoryLoading(true);
+    try {
+      await loadAvailability(search);
+      setAppliedSearch({ ...search });
+    } catch (problem) {
+      setError(problem.message);
+    } finally {
+      setInventoryLoading(false);
+    }
   }
 
-  function viewNextOpening(room, arrival) {
+  async function viewNextOpening(room, arrival) {
     const stayLength =
       room.type === "Spot"
         ? 0
@@ -200,7 +194,16 @@ export default function Guest({ mobile = false }) {
     };
 
     setSearch(nextSearch);
-    setAppliedSearch(nextSearch);
+    setInventoryLoading(true);
+    setError("");
+    try {
+      await loadAvailability(nextSearch);
+      setAppliedSearch(nextSearch);
+    } catch (problem) {
+      setError(problem.message);
+    } finally {
+      setInventoryLoading(false);
+    }
   }
 
   function beginBooking(room) {
@@ -220,7 +223,7 @@ export default function Guest({ mobile = false }) {
         "resort-pending-guests",
         appliedSearch.guests
       );
-      window.location.hash = "#/guest-login";
+      window.location.hash = "#/sign-in";
       return;
     }
 
@@ -233,77 +236,57 @@ export default function Guest({ mobile = false }) {
     });
   }
 
-  function submitBooking(event) {
+  async function submitBooking(event) {
     event.preventDefault();
     setError("");
 
-    const stayNights =
-      selectedRoom.type === "Spot"
-        ? 1
-        : nights(bookingDates.arrival, bookingDates.departure);
-    const totalPrice = selectedRoom.rate * stayNights;
-    const [firstName, ...lastNameParts] = guest.full_name.split(" ");
-
+    setInventoryLoading(true);
     try {
-      const reservation = saveBooking({
-        guestId: guest.id,
-        roomId: selectedRoom.id,
-        firstName,
-        lastName: lastNameParts.join(" "),
-        email: guest.email,
-        phone: bookingPhone,
+      const response = await apiPost("guest/reservations", {
+        accommodation_id: selectedRoom.id,
         arrival: bookingDates.arrival,
         departure: selectedRoom.type === "Spot"
           ? bookingDates.arrival
           : bookingDates.departure,
         guests: bookingDates.guests,
-        paymentChoice,
-        totalPrice,
-        paymentAmount:
-          paymentChoice === "full" ? totalPrice : totalPrice * 0.5,
       });
-      setBookingComplete(reservation);
+      setBookingComplete(response.reservation);
       setSelectedRoom(null);
+      await loadAvailability(appliedSearch);
     } catch (problem) {
       setError(problem.message);
+    } finally {
+      setInventoryLoading(false);
     }
   }
 
-  const workspaceName = guest ? `Signed in: ${guest.full_name}` : "Browsing as guest";
-  const guestBookings = bookings.filter(
-    (booking) => String(booking.guestId) === String(guest?.id)
-  );
+  const nameParts = guest?.full_name.trim().split(/\s+/).filter(Boolean) || [];
+  const firstName = nameParts[0] || "";
+  const accountBadge = firstName.length <= 5
+    ? firstName
+    : nameParts.map((part) => part[0]).join("").slice(0, 3).toUpperCase();
 
   return (
-    <Layout mobile={mobile} workspaceName={workspaceName}>
+    <Layout
+      mobile={mobile}
+      workspaceName={accountBadge}
+      accountName={guest?.full_name}
+    >
       {error && <Notice error>{error}</Notice>}
       <PageHeading
         title="Find your stay"
         subtitle="Browse accommodation, compare capacity, and check availability before you book."
       />
-      <div className="guest-access-links">
-        {guest ? (
-          <>
-            <span>Signed in as {guest.full_name}</span>
-            <a href="#/guest-login">Account</a>
-          </>
-        ) : (
-          <>
-            <a className="button secondary small" href="#/guest-login">
-              Sign in
-            </a>
-            <a className="button small" href="#/guest-register">
-              Sign up
-            </a>
-          </>
-        )}
-         </div>
-
-      <div className="guest-access-links">
-        <a className="button secondary small" href="#/manager">
-          Manager Login
-        </a>
-      </div>
+      {!guest && (
+        <div className="guest-access-links">
+          <a className="button secondary small" href="#/sign-in">
+            Sign in
+          </a>
+          <a className="button small" href="#/guest-register">
+            Sign up
+          </a>
+        </div>
+      )}
 
       <form
         className="panel search-grid"
@@ -411,15 +394,27 @@ export default function Guest({ mobile = false }) {
       </div>
 
       <section className="room-grid" aria-label="Accommodation options">
-        {results.map(({ room, available, nextOpening }) => (
+        {inventoryLoading && rooms.length === 0 ? (
+          <p>Loading accommodations…</p>
+        ) : results.map(({ room, available, nextOpening }) => (
           <article className="stay-card" key={room.id}>
             <div className="stay-image-wrap">
-              <img
-                className="stay-image"
-                src={room.image}
-                alt={`${room.name} accommodation`}
-                loading="lazy"
-              />
+              {room.image ? (
+                <img
+                  className="stay-image"
+                  src={room.image}
+                  alt={`${room.name} accommodation`}
+                  loading="lazy"
+                />
+              ) : (
+                <div
+                  className="stay-image-placeholder"
+                  role="img"
+                  aria-label="No image available"
+                >
+                  Image coming soon
+                </div>
+              )}
               <span className="stay-category">{room.category}</span>
             </div>
 
@@ -461,7 +456,7 @@ export default function Guest({ mobile = false }) {
           </article>
         ))}
 
-        {results.length === 0 && (
+        {!inventoryLoading && results.length === 0 && (
           <p className="empty">
             No stays match those filters. Try other dates, a different
             type, or fewer guests.
@@ -473,11 +468,11 @@ export default function Guest({ mobile = false }) {
 
       {bookingComplete && (
         <section className="panel section-gap" role="status">
-          <h2>Demo reservation created</h2>
+          <h2>Reservation confirmed</h2>
           <p>
-            Reference {bookingComplete.id} for{" "}
-            {rooms.find((room) => room.id === bookingComplete.roomId)?.name ?? "your stay"}.
-            This booking is stored only in this browser and no payment was processed.
+            Reference {bookingComplete.reference_code} for {bookingComplete.accommodation_name}.
+            {" "}Total: {formatMoney(Number(bookingComplete.total_price))}.
+            {" "}No payment has been collected.
           </p>
         </section>
       )}
@@ -488,7 +483,8 @@ export default function Guest({ mobile = false }) {
             <div>
               <h2>Reserve {selectedRoom.name}</h2>
               <p>
-                Local demo reservation · payment is not processed
+                Your booking will be saved to the resort reservation system.
+                Payment is not collected online.
               </p>
             </div>
             <button
@@ -559,57 +555,16 @@ export default function Guest({ mobile = false }) {
                 </select>
               )}
             </Field>
-            <Field label="Contact phone">
-              {(id) => (
-                <input
-                  id={id}
-                  type="tel"
-                  value={bookingPhone}
-                  maxLength="30"
-                  required
-                  onChange={(event) => setBookingPhone(event.target.value)}
-                />
-              )}
-            </Field>
             <p>
               Guest: {guest.full_name} ({guest.email})
             </p>
-            <Field label="Payment preference (demo only)">
-              {(id) => (
-                <select
-                  id={id}
-                  value={paymentChoice}
-                  onChange={(event) => setPaymentChoice(event.target.value)}
-                >
-                  <option value="deposit">50% deposit</option>
-                  <option value="full">Pay in full</option>
-                </select>
-              )}
-            </Field>
-            <button className="button" type="submit">
-              Create demo reservation
+            <button className="button" type="submit" disabled={inventoryLoading}>
+              Confirm reservation
             </button>
           </form>
         </section>
       )}
 
-      {guest && (
-        <section className="panel section-gap">
-          <h2>My demo reservations</h2>
-          {guestBookings.length === 0 ? (
-            <p>No reservations in this browser yet.</p>
-          ) : (
-            guestBookings.map((booking) => (
-              <p key={booking.id}>
-                {booking.id} · {booking.roomId} · {formatDate(booking.arrival)} · {booking.status}
-              </p>
-            ))
-          )}
-          <p className="hint">
-            Demo reservations are stored in this browser only; they are not sent to the server or resort.
-          </p>
-        </section>
-      )}
     </Layout>
   );
 }
