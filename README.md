@@ -1,177 +1,139 @@
 # Resort reservation portal
 
-## Requirements
+Choose the setup guide for your computer: [Linux](#linux-setup) or [Windows](#windows-setup). Each guided setup creates the database, adds sample resort listings, configures the app, and creates the first system administrator.
 
-You need PHP 8+ with the PDO MySQL extension, MySQL, Node.js (npm is included), and Composer. If any are missing, install them before continuing:
+> **Important:** Setup replaces the `resort_reservation` database. Any reservations, accounts, or other data already in that database will be permanently deleted. Use it for a new installation or when you intentionally want to start over.
 
-- **Ubuntu/Debian:** `sudo apt update && sudo apt install php-cli php-mysql mysql-server composer`. Install Node.js 18+ from [nodejs.org](https://nodejs.org/).
-- **Other Linux distributions:** install the same requirements with your distribution's package manager.
-- **Windows:** install [PHP for Windows](https://windows.php.net/download/), [MySQL Installer](https://dev.mysql.com/downloads/installer/), [Node.js](https://nodejs.org/), and [Composer](https://getcomposer.org/download/). Add PHP, MySQL, Node.js, and Composer to `PATH`; make sure PHP's `pdo_mysql` extension is enabled.
+## 1. Install the required programs
 
-The steps below assume you have opened a terminal in the project directory.
-
-## Linux setup
-
-### 1. Install project dependencies
-
-Run these commands if this is your first setup or dependencies are missing:
+Open Terminal and install PHP, MySQL, Composer, and Node.js:
 
 ```bash
-npm install
-composer install
+sudo apt update
+sudo apt install -y php-cli php-mysql mysql-server composer nodejs npm
 ```
 
-### 2. Start the database
-
-Run these commands to start the local server
+The project needs PHP 8 or newer and Node.js 18 or newer. Check the versions:
 
 ```bash
-sudo systemctl start mysql
+php -v
+node --version
 ```
-To automatically start the server when Linux boot up (optional)
+
+If `node --version` shows a version lower than 18, install a current LTS version of Node.js from [nodejs.org](https://nodejs.org/), then continue.
+
+## 2. Open the project folder in Terminal
+
+In Terminal, go to the folder containing this README. For example:
 
 ```bash
-sudo systemctl enable mysql
+cd ~/Documents/resort-reservation
 ```
 
-### 3. Create and seed the database
+## 3. Set up the database and administrator
 
-On Ubuntu/Debian, import the schema and sample data with:
+Run the guided setup:
 
 ```bash
-sudo mysql < database/schema.sql
-sudo mysql < database/seed.sql
+bash scripts/setup-local.sh
 ```
 
-Create a separate MySQL account for the app. Open MySQL:
+The script will:
+
+1. Ask for and check the system administrator's name, email, and phone number.
+2. Ask you to confirm before replacing the `resort_reservation` database.
+3. Start MySQL and install the project's PHP and JavaScript dependencies.
+4. Create the database, all current tables, and sample resort listings.
+5. Generate and save the database password and app security key in `.env`.
+6. Test the database connection and create the system administrator.
+
+When setup finishes, **save the temporary administrator password** shown in Terminal. It is shown only once. You will change it after signing in.
+
+If the script asks for your computer password, enter the same password you use when running other `sudo` commands. The password will not appear as you type.
+
+## 4. Start the website
+
+Run:
 
 ```bash
-sudo mysql
+bash scripts/start-local.sh
 ```
 
-At the MySQL prompt, run these statements, replacing the example password with a unique one. Then type `exit`.
+Keep the Terminal window open while you use the website. Open the address shown by the command, normally [http://localhost:5173](http://localhost:5173).
 
-```sql
-CREATE USER 'resort_app'@'127.0.0.1' IDENTIFIED BY 'choose-a-unique-local-password';
-GRANT SELECT, INSERT, UPDATE ON resort_reservation.* TO 'resort_app'@'127.0.0.1';
-GRANT DELETE ON resort_reservation.account_identifier_blocks TO 'resort_app'@'127.0.0.1';
-```
+Go to the system administrator sign-in page at [http://localhost:5173/#/system-admin](http://localhost:5173/#/system-admin), sign in with the email and temporary password from setup, and change the password immediately.
 
-### 4. Configure the app
+To stop the website, press **Ctrl+C** in the Terminal window.
 
-Exit the mysql command interface and the copy the example configuration and generate an app key:
+## Start over later
 
-```bash
-cp .env.example .env
-php -r 'echo bin2hex(random_bytes(32)), PHP_EOL;
-```
+To recreate the database and administrator from scratch, run `bash scripts/setup-local.sh` again and confirm the warning. This permanently deletes all data currently in the app database.
 
-Edit `.env`. Set `RESORT_DB_PASSWORD` to the MySQL app-account password and `RESORT_APP_KEY` to the generated 64-character key.
+The setup script saves a backup of an existing `.env` file before updating its database settings. Do not share `.env`; it contains private credentials.
 
-### 5. Create the first system administrator
+## If setup reports an error
 
-Run this once, replacing the example name, email, and phone number:
+- **MySQL could not start:** run `sudo systemctl start mysql`, then run `bash scripts/setup-local.sh` again.
+- **Database login failed:** run the setup script again and confirm the database reset. It generates a new password and writes the matching value into `.env` automatically.
+- **`php-mysql` or PDO MySQL is missing:** install it with `sudo apt install php-mysql`.
+- **Node.js is older than version 18:** install the current LTS version from [nodejs.org](https://nodejs.org/).
 
-```bash
-php scripts/create-system-admin.php "Your Name" your-email@example.com +639171234567
-```
+The Linux setup script does not delete the database unless you confirm by typing `RESET`.
 
-Save the temporary password printed by the command. Sign in at `http://localhost:5173/#/system-admin` and change it immediately. This account can create manager and staff accounts.
+## Windows setup
 
-### 6. Start the app
+### 1. Install the required programs
 
-Open two terminals in the project directory. In the first, start the API:
+Install these programs if they are not already on your computer:
 
-```bash
-php -d upload_max_filesize=5M -d post_max_size=6M -S 127.0.0.1:8000 api/router.php
-```
+- [PHP for Windows](https://windows.php.net/download/). Use PHP 8 or newer and enable the `pdo_mysql` extension in `php.ini`.
+- [MySQL Installer](https://dev.mysql.com/downloads/installer/). Install MySQL Server and remember the `root` password you set during installation.
+- [Composer](https://getcomposer.org/download/).
+- [Node.js LTS](https://nodejs.org/) version 18 or newer.
 
-In the second, start the frontend:
+During installation, add PHP, MySQL, Composer, and Node.js to `PATH` when the installer offers that option. After installing, close and reopen PowerShell.
 
-```bash
-npm run dev
-```
-
-Open the Vite URL shown in the terminal (normally `http://localhost:5173`).
-
-## Windows setup (PowerShell)
-
-### 1. Install project dependencies
-
-Open PowerShell in the project directory. Run these commands if this is your first setup or dependencies are missing:
+Check that the programs are available:
 
 ```powershell
-npm install
-composer install
+php -v
+node --version
+composer --version
+mysql --version
 ```
 
-### 2. Run and start the database
+### 2. Open the project folder in PowerShell
+
+Open **PowerShell as Administrator** so setup can start the MySQL service. Go to the folder containing this README. For example:
 
 ```powershell
-Start-Service MySQL80
+cd "$HOME\Documents\resort-reservation"
 ```
-To make it automatic when windows starts (optional)
+
+Allow scripts for this PowerShell window only, then run the guided setup:
 
 ```powershell
-Set-Service -Name MySQL80 -StartupType Automatic
+Set-ExecutionPolicy -Scope Process -ExecutionPolicy Bypass
+.\scripts\setup-local.ps1
 ```
 
-### 3. Create and seed the database
+The script asks for the first system administrator's name, email, and phone number. It then asks you to type `RESET` before replacing the app database. MySQL will prompt for the `root` password you chose during MySQL installation; the password will not appear as you type.
 
-PowerShell does not support `<` input redirection, so run the imports through `cmd.exe`:
+The script installs the project dependencies, recreates the database and sample listings, generates matching app credentials, checks the connection, and creates the system administrator. **Save the temporary administrator password** shown at the end; it is displayed only once.
+
+### 3. Start the website
+
+You can close the Administrator PowerShell window. Open a regular PowerShell window in the project folder and run:
 
 ```powershell
-cmd /c "mysql -u root -p < database\schema.sql"
-cmd /c "mysql -u root -p < database\seed.sql"
+Set-ExecutionPolicy -Scope Process -ExecutionPolicy Bypass
+.\scripts\start-local.ps1
 ```
 
-Open a MySQL prompt:
+Keep the window open while you use the website. Open [http://localhost:5173](http://localhost:5173), then go to [http://localhost:5173/#/system-admin](http://localhost:5173/#/system-admin). Sign in with the email and temporary password from setup and change the password immediately.
 
-```powershell
-mysql -u root -p
-```
+To stop the website, press **Ctrl+C** in PowerShell.
 
-At the MySQL prompt, run these statements, replacing the example password with a unique one. Then type `exit`.
+To recreate the database later, run `.\scripts\setup-local.ps1` again and confirm the warning. This permanently deletes all data currently in the app database. The script saves a backup of an existing `.env` before updating its database settings.
 
-```sql
-CREATE USER 'resort_app'@'127.0.0.1' IDENTIFIED BY 'choose-a-unique-local-password';
-GRANT SELECT, INSERT, UPDATE ON resort_reservation.* TO 'resort_app'@'127.0.0.1';
-GRANT DELETE ON resort_reservation.account_identifier_blocks TO 'resort_app'@'127.0.0.1';
-```
-
-### 4. Configure the app
-
-Copy the example configuration and generate an app key:
-
-```powershell
-Copy-Item .env.example .env
-php -r "echo bin2hex(random_bytes(32)), PHP_EOL;"
-```
-
-Edit `.env`. Set `RESORT_DB_PASSWORD` to the MySQL app-account password and `RESORT_APP_KEY` to the generated 64-character key.
-
-### 5. Create the first system administrator
-
-Run this once, replacing the example name, email, and phone number:
-
-```powershell
-php scripts/create-system-admin.php "Your Name" your-email@example.com +639171234567
-```
-
-Save the temporary password printed by the command. Sign in at `http://localhost:5173/#/system-admin` and change it immediately. This account can create manager and staff accounts.
-
-### 6. Start the app
-
-Open two PowerShell windows in the project directory. In the first, start the API:
-
-```powershell
-php -d upload_max_filesize=5M -d post_max_size=6M -S 127.0.0.1:8000 api/router.php
-```
-
-In the second, start the frontend:
-
-```powershell
-npm run dev
-```
-
-Open `http://localhost:5173`.
+If PowerShell says the MySQL service cannot be started, make sure you opened PowerShell as Administrator and try setup again. If MySQL asks for a password and rejects it, enter the MySQL `root` password from installation, not your Windows password.
