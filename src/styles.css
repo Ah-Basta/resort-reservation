@@ -471,6 +471,21 @@ textarea::placeholder {
   gap: 18px;
 }
 
+.login-activity-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 24px;
+}
+
+.login-activity-column {
+  min-width: 0;
+}
+
+.login-activity-suspicious {
+  border-left: 1px solid var(--border);
+  padding-left: 24px;
+}
+
 .checkbox-label {
   display: flex;
   align-items: flex-start;
@@ -649,6 +664,76 @@ tbody tr:last-child td {
 
 .inline-form .field {
   min-width: 200px;
+}
+
+.phone-number-control {
+  display: grid;
+  grid-template-columns: 104px minmax(150px, 1fr);
+  gap: 8px;
+}
+
+.phone-number-control input {
+  min-width: 0;
+  width: 100%;
+}
+
+.phone-country-select {
+  position: relative;
+  min-width: 0;
+}
+
+.phone-country-trigger {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  width: 100%;
+  min-height: 42px;
+  padding: 8px;
+  border: 1px solid var(--border);
+  border-radius: 2px;
+  background: var(--surface);
+  color: var(--text);
+  font-size: 14px;
+}
+
+.phone-country-chevron {
+  color: var(--muted);
+  font-size: 11px;
+}
+
+.phone-country-menu {
+  position: absolute;
+  z-index: 20;
+  top: calc(100% + 4px);
+  left: 0;
+  width: max-content;
+  min-width: 220px;
+  padding: 4px;
+  border: 1px solid var(--border);
+  border-radius: 4px;
+  background: var(--surface);
+  box-shadow: 0 8px 24px rgb(0 0 0 / 14%);
+}
+
+.phone-country-menu button {
+  display: grid;
+  grid-template-columns: 22px 42px 1fr;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  padding: 9px 10px;
+  border: 0;
+  border-radius: 2px;
+  background: transparent;
+  color: var(--text);
+  font-size: 13px;
+  text-align: left;
+}
+
+.phone-country-menu button:hover,
+.phone-country-menu button[aria-checked="true"] {
+  background: var(--soft-green);
 }
 
 .availability-row {
@@ -1228,6 +1313,20 @@ tbody tr:last-child td {
 
   .booking-row > .actions {
     width: 100%;
+  }
+
+  .phone-number-control {
+    grid-template-columns: 104px minmax(0, 1fr);
+  }
+
+  .login-activity-grid {
+    grid-template-columns: 1fr;
+  }
+
+  .login-activity-suspicious {
+    border-left: 0;
+    border-top: 1px solid var(--border);
+    padding: 24px 0 0;
   }
 }
 

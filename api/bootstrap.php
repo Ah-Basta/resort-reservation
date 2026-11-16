@@ -162,7 +162,33 @@ function enforce_origin(): void
         explode(',', getenv('RESORT_ALLOWED_ORIGINS') ?: 'http://localhost:5173,http://127.0.0.1:5173')
     ));
 
-    if (!in_array($origin, $allowed, true)) {
+    if (in_array($origin, $allowed, true)) {
+        return;
+    }
+
+    if (
+        getenv('RESORT_ENV') === 'development'
+        && $origin === 'https://postbox-unwrapped-impish.ngrok-free.dev'
+    ) {
+        return;
+    }
+
+    $originParts = parse_url($origin);
+    $isLocalDevelopmentOrigin = getenv('RESORT_ENV') === 'development'
+        && is_array($originParts)
+        && ($originParts['scheme'] ?? null) === 'http'
+        && in_array(
+            strtolower($originParts['host'] ?? ''),
+            ['localhost', '127.0.0.1', '::1'],
+            true
+        )
+        && !isset($originParts['user'])
+        && !isset($originParts['pass'])
+        && !isset($originParts['path'])
+        && !isset($originParts['query'])
+        && !isset($originParts['fragment']);
+
+    if (!$isLocalDevelopmentOrigin) {
         respond(403, ['error' => 'Request origin is not allowed.']);
     }
 }

@@ -30,6 +30,15 @@ const formatMoney = (amount) =>
     maximumFractionDigits: 0,
   }).format(amount);
 
+function bookingDefaults(room, dates) {
+  return {
+    ...dates,
+    departure: room.type === "Spot" ? dates.arrival : dates.departure,
+    arrival_time: room.type === "Spot" ? "09:00" : "15:00",
+    departure_time: room.type === "Spot" ? "17:00" : "11:00",
+  };
+}
+
 export default function Guest({ mobile = false }) {
   const [rooms, setRooms] = useState([]);
   const [search, setSearch] = useState(defaultSearch);
@@ -39,8 +48,13 @@ export default function Guest({ mobile = false }) {
   const [guest, setGuest] = useState(null);
   const [inventoryLoading, setInventoryLoading] = useState(true);
   const [selectedRoom, setSelectedRoom] = useState(null);
-  const [bookingDates, setBookingDates] = useState(defaultSearch);
+  const [bookingDates, setBookingDates] = useState({
+    ...defaultSearch,
+    arrival_time: "15:00",
+    departure_time: "11:00",
+  });
   const [bookingComplete, setBookingComplete] = useState(null);
+  const [termsAccepted, setTermsAccepted] = useState(false);
 
   async function loadAvailability(filters) {
     const params = new URLSearchParams({
@@ -96,12 +110,8 @@ export default function Guest({ mobile = false }) {
             };
             setSearch(pendingSearch);
             setAppliedSearch(pendingSearch);
-            setBookingDates({
-              ...pendingSearch,
-              departure: room.type === "Spot"
-                ? pendingSearch.arrival
-                : pendingSearch.departure,
-            });
+            setBookingDates(bookingDefaults(room, pendingSearch));
+            setTermsAccepted(false);
             window.sessionStorage.removeItem("resort-pending-room");
             window.sessionStorage.removeItem("resort-pending-arrival");
             window.sessionStorage.removeItem("resort-pending-departure");
@@ -209,6 +219,7 @@ export default function Guest({ mobile = false }) {
   function beginBooking(room) {
     setError("");
     setBookingComplete(null);
+    setTermsAccepted(false);
     if (!guest) {
       window.sessionStorage.setItem("resort-pending-room", room.id);
       window.sessionStorage.setItem(
@@ -228,17 +239,23 @@ export default function Guest({ mobile = false }) {
     }
 
     setSelectedRoom(room);
-    setBookingDates({
-      ...appliedSearch,
-      departure: room.type === "Spot"
-        ? appliedSearch.arrival
-        : appliedSearch.departure,
-    });
+    setBookingDates(bookingDefaults(room, appliedSearch));
   }
 
   async function submitBooking(event) {
     event.preventDefault();
     setError("");
+    if (!termsAccepted) {
+      setError("Please review and accept the Terms & Services to continue.");
+      return;
+    }
+
+    const arrivalAt = `${bookingDates.arrival}T${bookingDates.arrival_time}`;
+    const departureAt = `${selectedRoom.type === "Spot" ? bookingDates.arrival : bookingDates.departure}T${bookingDates.departure_time}`;
+    if (departureAt <= arrivalAt) {
+      setError("Departure time must be later than arrival time.");
+      return;
+    }
 
     setInventoryLoading(true);
     try {
@@ -248,7 +265,10 @@ export default function Guest({ mobile = false }) {
         departure: selectedRoom.type === "Spot"
           ? bookingDates.arrival
           : bookingDates.departure,
+        arrival_time: bookingDates.arrival_time,
+        departure_time: bookingDates.departure_time,
         guests: bookingDates.guests,
+        terms_accepted: true,
       });
       setBookingComplete(response.reservation);
       setSelectedRoom(null);
@@ -362,7 +382,7 @@ export default function Guest({ mobile = false }) {
               value={search.availability}
               onChange={updateSearch}
             >
-              <option value="all">Available or upcoming</option>
+              <option value="all">Available and upcoming</option>
               <option value="available">
                 Available on these dates
               </option>
@@ -424,7 +444,7 @@ export default function Guest({ mobile = false }) {
                 <Badge>
                   {available
                     ? "Available"
-                    : `Opens ${formatDate(nextOpening)}`}
+                    : "Not available"}
                 </Badge>
               </div>
               <p>{room.description}</p>
@@ -468,11 +488,15 @@ export default function Guest({ mobile = false }) {
 
       {bookingComplete && (
         <section className="panel section-gap" role="status">
-          <h2>Reservation confirmed</h2>
+          <h2>Reservation request received</h2>
           <p>
             Reference {bookingComplete.reference_code} for {bookingComplete.accommodation_name}.
             {" "}Total: {formatMoney(Number(bookingComplete.total_price))}.
-            {" "}No payment has been collected.
+            {" "}Arrival {formatDate(bookingComplete.starts_at.slice(0, 10))} at{" "}
+            {bookingComplete.starts_at.slice(11, 16)}; departure{" "}
+            {formatDate(bookingComplete.ends_at.slice(0, 10))} at{" "}
+            {bookingComplete.ends_at.slice(11, 16)}.
+            {" "}Status: pending resort confirmation. No payment has been collected.
           </p>
         </section>
       )}
@@ -513,6 +537,22 @@ export default function Guest({ mobile = false }) {
                 />
               )}
             </Field>
+            <Field label="Arrival time">
+              {(id) => (
+                <input
+                  id={id}
+                  type="time"
+                  value={bookingDates.arrival_time}
+                  required
+                  onChange={(event) =>
+                    setBookingDates((current) => ({
+                      ...current,
+                      arrival_time: event.target.value,
+                    }))
+                  }
+                />
+              )}
+            </Field>
             {selectedRoom.type !== "Spot" && (
               <Field label="Check-out / departure">
                 {(id) => (
@@ -532,6 +572,22 @@ export default function Guest({ mobile = false }) {
                 )}
               </Field>
             )}
+            <Field label={selectedRoom.type === "Spot" ? "Departure time" : "Check-out time"}>
+              {(id) => (
+                <input
+                  id={id}
+                  type="time"
+                  value={bookingDates.departure_time}
+                  required
+                  onChange={(event) =>
+                    setBookingDates((current) => ({
+                      ...current,
+                      departure_time: event.target.value,
+                    }))
+                  }
+                />
+              )}
+            </Field>
             <Field label="Guests">
               {(id) => (
                 <select
@@ -558,8 +614,23 @@ export default function Guest({ mobile = false }) {
             <p>
               Guest: {guest.full_name} ({guest.email})
             </p>
+            <label className="checkbox-label booking-terms">
+              <input
+                type="checkbox"
+                required
+                checked={termsAccepted}
+                onChange={(event) => setTermsAccepted(event.target.checked)}
+              />
+              <span>
+                I agree to the{" "}
+                <a href="#/terms" target="_blank" rel="noreferrer">
+                  Terms & Services
+                </a>
+                .
+              </span>
+            </label>
             <button className="button" type="submit" disabled={inventoryLoading}>
-              Confirm reservation
+              Request reservation
             </button>
           </form>
         </section>

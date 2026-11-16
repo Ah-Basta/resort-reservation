@@ -71,3 +71,12 @@ function classify_login_risk(
         'alert' => false,
     ];
 }
+
+function login_cooldown_seconds(int $failureCount): int
+{
+    if ($failureCount < 6) {
+        return 0;
+    }
+
+    return min(86400, 30 * (2 ** min(12, $failureCount - 6)));
+}

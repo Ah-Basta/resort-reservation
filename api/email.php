@@ -56,6 +56,19 @@ function normalize_phone_identifier(string $phone): ?string
     return $normalized;
 }
 
+function valid_supported_mobile_number(string $phone): bool
+{
+    $normalized = normalize_phone_identifier($phone);
+    if ($normalized === null) {
+        return false;
+    }
+
+    return preg_match(
+        '/^(?:\+639\d{9}|\+1[2-9]\d{2}[2-9]\d{6}|\+447\d{9}|\+614\d{8}|\+65[89]\d{7})$/',
+        $normalized
+    ) === 1;
+}
+
 function generate_email_verification_code(): string
 {
     return str_pad((string) random_int(0, 999999), 6, '0', STR_PAD_LEFT);

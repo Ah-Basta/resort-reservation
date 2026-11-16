@@ -1,336 +1,198 @@
-import { useState } from "react";
-import {
-  addDays,
-  localToday,
-  roomById,
-  rooms,
-  useResort,
-} from "../shared/Store";
+import { useEffect, useState } from "react";
 
+import { apiGet, apiPost } from "../auth/api";
+import { formatDate, localToday } from "../shared/Store";
 import {
-  BookingDetails,
   Field,
-  Layout,
   Notice,
   PageHeading,
   ReservationTable,
 } from "../shared/UI";
 
-function AvailabilityEditor() {
-  const {
-    availability,
-    isAvailable,
-    saveAvailability,
-  } = useResort();
-
-  const [date, setDate] = useState(localToday);
-  const [draft, setDraft] = useState({});
-  const [message, setMessage] = useState("");
-
-  function currentValue(roomId) {
-    return (
-      draft[roomId] ??
-      availability[`${date}:${roomId}`] ??
-      "Available"
-    );
-  }
-
-  function submit(event) {
-    event.preventDefault();
-
-    saveAvailability(
-      date,
-      Object.fromEntries(
-        rooms.map((room) => [
-          room.id,
-          currentValue(room.id),
-        ])
-      )
-    );
-
-    setDraft({});
-    setMessage(`Availability settings saved for ${date}.`);
-  }
-
-  return (
-    <section className="panel">
-      <h2>Room & spot availability</h2>
-
-      <p className="hint">
-        Manual settings apply only to the selected date.
-        Existing reservations still block availability.
-      </p>
-
-      {message && <Notice>{message}</Notice>}
-
-      <form onSubmit={submit} className="stack">
-        <Field label="Availability date">
-          {(id) => (
-            <input
-              id={id}
-              type="date"
-              value={date}
-              required
-              onChange={(event) => {
-                setDate(event.target.value);
-                setDraft({});
-                setMessage("");
-              }}
-            />
-          )}
-        </Field>
-
-        {rooms.map((room) => {
-          const bookable = isAvailable(
-            room.id,
-            date,
-            addDays(date, 1),
-            1
-          );
-
-          return (
-            <div className="availability-row" key={room.id}>
-              <div>
-                <strong>{room.name}</strong>
-                <small>
-                  Current result:{" "}
-                  {bookable ? "Available" : "Blocked / booked"}
-                </small>
-              </div>
-
-              <Field label={`${room.name} setting`}>
-                {(id) => (
-                  <select
-                    id={id}
-                    value={currentValue(room.id)}
-                    onChange={(event) =>
-                      setDraft((current) => ({
-                        ...current,
-                        [room.id]: event.target.value,
-                      }))
-                    }
-                  >
-                    <option>Available</option>
-                    <option>Unavailable</option>
-                    <option>Maintenance</option>
-                  </select>
-                )}
-              </Field>
-            </div>
-          );
-        })}
-
-        <div>
-          <button className="button" type="submit">
-            Save updates
-          </button>
-        </div>
-      </form>
-    </section>
-  );
+function mapReservation(row) {
+  const [firstName, ...lastName] = row.guest_name.trim().split(/\s+/);
+  return {
+    ...row,
+    id: row.reference_code,
+    firstName,
+    lastName: lastName.join(" "),
+    roomId: String(row.accommodation_id),
+    roomName: row.accommodation_name,
+    arrival: row.starts_at.slice(0, 10),
+    arrivalTime: row.starts_at.slice(11, 16),
+    departure: row.ends_at.slice(0, 10),
+    departureTime: row.ends_at.slice(11, 16),
+    guests: Number(row.guest_count),
+    status: row.status.charAt(0).toUpperCase() + row.status.slice(1),
+  };
 }
 
 export default function Staff() {
-  const { bookings, updateStatus } = useResort();
-
-  const [view, setView] = useState("reservations");
-  const [query, setQuery] = useState("");
-  const [status, setStatus] = useState("All");
-  const [filters, setFilters] = useState({
-    query: "",
-    status: "All",
-  });
-
+  const [bookings, setBookings] = useState([]);
   const [selectedId, setSelectedId] = useState(null);
-  const [nextStatus, setNextStatus] = useState("Confirmed");
-  const [message, setMessage] = useState("");
+  const [nextStatus, setNextStatus] = useState("pending");
+  const [arrival, setArrival] = useState("");
+  const [arrivalTime, setArrivalTime] = useState("");
+  const [departure, setDeparture] = useState("");
+  const [departureTime, setDepartureTime] = useState("");
+  const [loading, setLoading] = useState(true);
+  const [saving, setSaving] = useState(false);
   const [error, setError] = useState("");
+  const [message, setMessage] = useState("");
 
-  const filtered = bookings.filter((booking) => {
-    const text = [
-      booking.id,
-      booking.firstName,
-      booking.lastName,
-      roomById(booking.roomId)?.name,
-    ]
-      .join(" ")
-      .toLowerCase();
+  async function refreshReservations() {
+    const response = await apiGet("staff/reservations");
+    setBookings(response.reservations.map(mapReservation));
+  }
 
-    return (
-      text.includes(filters.query.toLowerCase()) &&
-      (
-        filters.status === "All" ||
-        booking.status === filters.status
-      )
-    );
-  });
+  useEffect(() => {
+    refreshReservations()
+      .catch((problem) => setError(problem.message))
+      .finally(() => setLoading(false));
+  }, []);
 
-  const selected = bookings.find(
-    (booking) => booking.id === selectedId
-  );
+  const selected = bookings.find((booking) => booking.id === selectedId);
 
   function selectReservation(id) {
     const booking = bookings.find((item) => item.id === id);
-
     setSelectedId(id);
-    setNextStatus(booking.status);
-    setMessage("");
+    setNextStatus(booking.status.toLowerCase());
+    setArrival(booking.arrival);
+    setArrivalTime(booking.arrivalTime);
+    setDeparture(booking.departure);
+    setDepartureTime(booking.departureTime);
     setError("");
+    setMessage("");
   }
 
-  function saveStatus(event) {
+  async function saveReservation(event) {
     event.preventDefault();
-
+    setError("");
+    setMessage("");
+    setSaving(true);
     try {
-      updateStatus(selectedId, nextStatus);
-      setMessage("Reservation status updated.");
-      setError("");
+      await apiPost(`reservations/${selected.id}/update`, {
+        status: nextStatus,
+        arrival,
+        arrival_time: arrivalTime,
+        departure,
+        departure_time: departureTime,
+      });
+      await refreshReservations();
+      setMessage(`Reservation ${selected.id} updated.`);
+      setSelectedId(null);
     } catch (problem) {
       setError(problem.message);
+    } finally {
+      setSaving(false);
     }
   }
 
   return (
-    <Layout
-      role="Staff"
-      active={view}
-      onNavigate={(next) => {
-        setView(next);
-        setSelectedId(null);
-        setError("");
-        setMessage("");
-      }}
-    >
+    <>
       <PageHeading
-        title={
-          view === "reservations"
-            ? "Reservation management"
-            : "Availability management"
-        }
-        subtitle="Review reservations and maintain room and spot availability."
+        title="Reservation management"
+        subtitle="Review booking requests, contact guests, update dates, and confirm or cancel reservations."
       />
-
       {message && <Notice>{message}</Notice>}
       {error && <Notice error>{error}</Notice>}
+      <section className="panel">
+        <h2>Reservations</h2>
+        {loading ? (
+          <p>Loading reservations…</p>
+        ) : (
+          <ReservationTable bookings={bookings} onSelect={selectReservation} />
+        )}
+      </section>
 
-      {view === "reservations" && (
-        <>
-          <section className="panel">
-            <h2>Reservations</h2>
-
-            <form
-              className="filter-grid"
-              onSubmit={(event) => {
-                event.preventDefault();
-                setFilters({ query, status });
-              }}
+      {selected && (
+        <section className="panel section-gap">
+          <div className="section-title">
+            <h2>Reservation {selected.id}</h2>
+            <button
+              className="button secondary small"
+              type="button"
+              onClick={() => setSelectedId(null)}
             >
-              <Field label="Search">
-                {(id) => (
-                  <input
-                    id={id}
-                    type="search"
-                    placeholder="Guest name or booking reference"
-                    value={query}
-                    onChange={(event) =>
-                      setQuery(event.target.value)
-                    }
-                  />
-                )}
-              </Field>
-
-              <Field label="Status">
-                {(id) => (
-                  <select
-                    id={id}
-                    value={status}
-                    onChange={(event) =>
-                      setStatus(event.target.value)
-                    }
-                  >
-                    <option value="All">All statuses</option>
-                    <option>Confirmed</option>
-                    <option>Pending</option>
-                    <option>Cancelled</option>
-                  </select>
-                )}
-              </Field>
-
-              <button
-                className="button secondary"
-                type="submit"
-              >
-                Apply filters
-              </button>
-            </form>
-
-            <ReservationTable
-              bookings={filtered}
-              onSelect={selectReservation}
-            />
-          </section>
-
-          {selected && (
-            <section className="panel section-gap">
-              <div className="section-title">
-                <h2>Reservation {selected.id}</h2>
-
-                <button
-                  className="button secondary small"
-                  onClick={() => setSelectedId(null)}
+              Close details
+            </button>
+          </div>
+          <p><strong>Guest:</strong> {selected.firstName} {selected.lastName}</p>
+          <p><strong>Email:</strong> {selected.guest_email}</p>
+          <p><strong>Phone:</strong> {selected.guest_phone}</p>
+          <p><strong>Accommodation:</strong> {selected.roomName}</p>
+          <form className="form-grid" onSubmit={saveReservation}>
+            <Field label="Reservation status">
+              {(id) => (
+                <select
+                  id={id}
+                  value={nextStatus}
+                  onChange={(event) => setNextStatus(event.target.value)}
                 >
-                  Close details
-                </button>
-              </div>
-
-              <BookingDetails booking={selected} />
-
-              <p>
-                <strong>Email:</strong> {selected.email}
-              </p>
-
-              <p>
-                <strong>Mobile:</strong> {selected.phone}
-              </p>
-
-              <p>
-                <strong>Special requests:</strong>{" "}
-                {selected.requests || "None"}
-              </p>
-
-              <form
-                className="inline-form"
-                onSubmit={saveStatus}
-              >
-                <Field label="Reservation status">
-                  {(id) => (
-                    <select
-                      id={id}
-                      value={nextStatus}
-                      onChange={(event) =>
-                        setNextStatus(event.target.value)
-                      }
-                    >
-                      <option>Confirmed</option>
-                      <option>Pending</option>
-                      <option>Cancelled</option>
-                    </select>
-                  )}
-                </Field>
-
-                <button className="button" type="submit">
-                  Update status
-                </button>
-              </form>
-            </section>
-          )}
-
-        </>
+                  <option value="pending">Pending</option>
+                  <option value="confirmed">Confirmed</option>
+                  <option value="cancelled">Cancelled</option>
+                </select>
+              )}
+            </Field>
+            <Field label="Arrival date">
+              {(id) => (
+                <input
+                  id={id}
+                  type="date"
+                  min={nextStatus === "cancelled" ? undefined : localToday()}
+                  value={arrival}
+                  required
+                  onChange={(event) => setArrival(event.target.value)}
+                />
+              )}
+            </Field>
+            <Field label="Arrival time">
+              {(id) => (
+                <input
+                  id={id}
+                  type="time"
+                  value={arrivalTime}
+                  required
+                  onChange={(event) => setArrivalTime(event.target.value)}
+                />
+              )}
+            </Field>
+            <Field label="Departure date">
+              {(id) => (
+                <input
+                  id={id}
+                  type="date"
+                  min={arrival}
+                  value={departure}
+                  required
+                  onChange={(event) => setDeparture(event.target.value)}
+                />
+              )}
+            </Field>
+            <Field label="Departure time">
+              {(id) => (
+                <input
+                  id={id}
+                  type="time"
+                  value={departureTime}
+                  required
+                  onChange={(event) => setDepartureTime(event.target.value)}
+                />
+              )}
+            </Field>
+            <div className="actions">
+              <button className="button" type="submit" disabled={saving}>
+                {saving ? "Saving…" : "Save reservation"}
+              </button>
+            </div>
+          </form>
+          <p className="hint">
+            Current schedule: {formatDate(selected.arrival)} at {selected.arrivalTime}
+            {" – "}{formatDate(selected.departure)} at {selected.departureTime}
+          </p>
+        </section>
       )}
-
-      {view === "availability" && (
-        <AvailabilityEditor />
-      )}
-    </Layout>
+    </>
   );
 }

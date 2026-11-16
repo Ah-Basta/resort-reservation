@@ -21,10 +21,14 @@ function dashboardReservation(row) {
     id: row.reference_code,
     firstName,
     lastName: lastNameParts.join(" "),
+    guestEmail: row.guest_email,
+    guestPhone: row.guest_phone,
     roomId: String(row.accommodation_id),
     roomName: row.accommodation_name,
     arrival: row.starts_at.slice(0, 10),
+    arrivalTime: row.starts_at.slice(11, 16),
     departure: row.ends_at.slice(0, 10),
+    departureTime: row.ends_at.slice(11, 16),
     guests: Number(row.guest_count),
     status: row.status
       .split("_")
@@ -63,6 +67,11 @@ export default function Manager({
   const [error, setError] = useState("");
   const [reportDate, setReportDate] = useState(localToday);
   const [status, setStatus] = useState("All");
+  const [selectedReservationId, setSelectedReservationId] = useState(null);
+  const [reservationForm, setReservationForm] = useState(null);
+  const [reservationNotice, setReservationNotice] = useState("");
+  const [reservationError, setReservationError] = useState("");
+  const [savingReservation, setSavingReservation] = useState(false);
 
   async function refreshDashboard() {
     const { reservations, accommodations: inventory, categories: types } =
@@ -97,6 +106,40 @@ export default function Manager({
     setInventoryNotice("");
   }
 
+  function beginEditReservation(booking) {
+    setSelectedReservationId(booking.id);
+    setReservationForm({
+      status: booking.status.toLowerCase(),
+      arrival: booking.arrival,
+      arrival_time: booking.arrivalTime,
+      departure: booking.departure,
+      departure_time: booking.departureTime,
+    });
+    setReservationError("");
+    setReservationNotice("");
+  }
+
+  async function saveReservation(event) {
+    event.preventDefault();
+    setReservationError("");
+    setReservationNotice("");
+    setSavingReservation(true);
+    try {
+      await apiPost(
+        `reservations/${selectedReservationId}/update`,
+        reservationForm
+      );
+      await refreshDashboard();
+      setSelectedReservationId(null);
+      setReservationForm(null);
+      setReservationNotice(`Reservation ${selectedReservationId} updated.`);
+    } catch (problem) {
+      setReservationError(problem.message);
+    } finally {
+      setSavingReservation(false);
+    }
+  }
+
   async function addAccommodation(event) {
     event.preventDefault();
     setInventoryError("");
@@ -119,14 +162,19 @@ export default function Manager({
       return;
     }
 
+    const formData = new FormData();
+    formData.set("name", accommodationForm.name.trim());
+    formData.set("description", accommodationForm.description);
+    formData.set("type_id", accommodationForm.type_id);
+    formData.set("capacity", accommodationForm.capacity);
+    formData.set("price", accommodationForm.price);
+    formData.set("pricing_unit", accommodationForm.pricing_unit);
+    formData.set("is_public", accommodationForm.is_public ? "1" : "0");
+    formData.set("confirm", "1");
+    if (accommodationImage) formData.set("image", accommodationImage);
+
     try {
-      const response = await apiPost("manager/accommodations", {
-        ...accommodationForm,
-        type_id: Number(accommodationForm.type_id),
-        capacity: Number(accommodationForm.capacity),
-        price: Number(accommodationForm.price),
-        confirm: true,
-      });
+      const response = await apiPostForm("manager/accommodations", formData);
       setInventoryNotice(response.message);
       setAccommodationForm({
         name: "",
@@ -137,6 +185,8 @@ export default function Manager({
         pricing_unit: "night",
         is_public: true,
       });
+      setAccommodationImage(null);
+      setImageInputKey((key) => key + 1);
       await refreshDashboard();
     } catch (problem) {
       setInventoryError(problem.message);
@@ -251,7 +301,7 @@ export default function Manager({
     return !bookings.some(
       (booking) =>
         booking.roomId === String(accommodation.id) &&
-        ["Confirmed", "Pending"].includes(booking.status) &&
+        booking.status === "Confirmed" &&
         booking.arrival < nextDate &&
         booking.departure > reportDate
     );
@@ -265,6 +315,9 @@ export default function Manager({
       status === "All" || booking.status === status;
     return dateMatches && statusMatches;
   });
+  const selectedReservation = bookings.find(
+    (booking) => booking.id === selectedReservationId
+  );
 
   return (
     <Layout
@@ -283,6 +336,8 @@ export default function Manager({
 
       {children}
       {error && <Notice error>{error}</Notice>}
+      {reservationNotice && <Notice>{reservationNotice}</Notice>}
+      {reservationError && <Notice error>{reservationError}</Notice>}
       {loading && <p>Loading reservation data…</p>}
 
       {!loading && !error && (
@@ -535,35 +590,33 @@ export default function Manager({
                           </select>
                         )}
                       </Field>
-                      {editingAccommodationId && (
-                        <Field label="Accommodation image (JPEG, PNG, or WebP; max 5 MB)">
-                          {(id) => (
-                            <input
-                              key={imageInputKey}
-                              id={id}
-                              type="file"
-                              accept="image/jpeg,image/png,image/webp"
-                              onChange={(event) => {
-                                const file = event.target.files?.[0] || null;
-                                if (
-                                  file &&
-                                  (!["image/jpeg", "image/png", "image/webp"].includes(file.type) ||
-                                    file.size > 5 * 1024 * 1024)
-                                ) {
-                                  setInventoryError(
-                                    "Choose a JPEG, PNG, or WebP image under 5 MB."
-                                  );
-                                  event.target.value = "";
-                                  setAccommodationImage(null);
-                                  return;
-                                }
-                                setInventoryError("");
-                                setAccommodationImage(file);
-                              }}
-                            />
-                          )}
-                        </Field>
-                      )}
+                      <Field label="Accommodation image (JPEG, PNG, or WebP; max 5 MB)">
+                        {(id) => (
+                          <input
+                            key={imageInputKey}
+                            id={id}
+                            type="file"
+                            accept="image/jpeg,image/png,image/webp"
+                            onChange={(event) => {
+                              const file = event.target.files?.[0] || null;
+                              if (
+                                file &&
+                                (!["image/jpeg", "image/png", "image/webp"].includes(file.type) ||
+                                  file.size > 5 * 1024 * 1024)
+                              ) {
+                                setInventoryError(
+                                  "Choose a JPEG, PNG, or WebP image under 5 MB."
+                                );
+                                event.target.value = "";
+                                setAccommodationImage(null);
+                                return;
+                              }
+                              setInventoryError("");
+                              setAccommodationImage(file);
+                            }}
+                          />
+                        )}
+                      </Field>
                       {editingAccommodationId && (
                         <div className="accommodation-image-preview">
                           <span>Current image</span>
@@ -609,7 +662,7 @@ export default function Manager({
                     const booked = bookings.some(
                       (booking) =>
                         booking.roomId === String(accommodation.id) &&
-                        ["Confirmed", "Pending"].includes(booking.status) &&
+                        booking.status === "Confirmed" &&
                         booking.arrival < nextDate &&
                         booking.departure > reportDate
                     );
@@ -689,7 +742,13 @@ export default function Manager({
                 {reportRows.length} matching reservations
               </span>
             </div>
-            <ReservationTable bookings={reportRows} />
+            <ReservationTable
+              bookings={reportRows}
+              onSelect={(id) => {
+                const booking = bookings.find((item) => item.id === id);
+                if (booking) beginEditReservation(booking);
+              }}
+            />
           </section>}
 
           {view === "reports" && (
@@ -705,7 +764,120 @@ export default function Manager({
                   Export all
                 </button>
               </div>
-              <ReservationTable bookings={bookings} />
+              <ReservationTable
+                bookings={bookings}
+                onSelect={(id) => {
+                  const booking = bookings.find((item) => item.id === id);
+                  if (booking) beginEditReservation(booking);
+                }}
+              />
+            </section>
+          )}
+
+          {reservationForm && (
+            <section className="panel section-gap">
+              <div className="section-title">
+                <h2>Update reservation {selectedReservationId}</h2>
+                <button
+                  className="button secondary small"
+                  type="button"
+                  onClick={() => {
+                    setSelectedReservationId(null);
+                    setReservationForm(null);
+                  }}
+                >
+                  Close
+                </button>
+              </div>
+              {selectedReservation && (
+                <div className="section-gap">
+                  <p><strong>Guest:</strong> {selectedReservation.firstName} {selectedReservation.lastName}</p>
+                  <p><strong>Email:</strong> {selectedReservation.guestEmail}</p>
+                  <p><strong>Phone:</strong> {selectedReservation.guestPhone}</p>
+                  <p><strong>Accommodation:</strong> {selectedReservation.roomName}</p>
+                </div>
+              )}
+              <form className="form-grid" onSubmit={saveReservation}>
+                <Field label="Reservation status">
+                  {(id) => (
+                    <select
+                      id={id}
+                      value={reservationForm.status}
+                      onChange={(event) => setReservationForm((form) => ({
+                        ...form,
+                        status: event.target.value,
+                      }))}
+                    >
+                      <option value="pending">Pending</option>
+                      <option value="confirmed">Confirmed</option>
+                      <option value="cancelled">Cancelled</option>
+                    </select>
+                  )}
+                </Field>
+                <Field label="Arrival date">
+                  {(id) => (
+                    <input
+                      id={id}
+                      type="date"
+                      min={reservationForm.status === "cancelled" ? undefined : localToday()}
+                      value={reservationForm.arrival}
+                      required
+                      onChange={(event) => setReservationForm((form) => ({
+                        ...form,
+                        arrival: event.target.value,
+                      }))}
+                    />
+                  )}
+                </Field>
+                <Field label="Arrival time">
+                  {(id) => (
+                    <input
+                      id={id}
+                      type="time"
+                      value={reservationForm.arrival_time}
+                      required
+                      onChange={(event) => setReservationForm((form) => ({
+                        ...form,
+                        arrival_time: event.target.value,
+                      }))}
+                    />
+                  )}
+                </Field>
+                <Field label="Departure date">
+                  {(id) => (
+                    <input
+                      id={id}
+                      type="date"
+                      min={reservationForm.arrival}
+                      value={reservationForm.departure}
+                      required
+                      onChange={(event) => setReservationForm((form) => ({
+                        ...form,
+                        departure: event.target.value,
+                      }))}
+                    />
+                  )}
+                </Field>
+                <Field label="Departure time">
+                  {(id) => (
+                    <input
+                      id={id}
+                      type="time"
+                      value={reservationForm.departure_time}
+                      required
+                      onChange={(event) => setReservationForm((form) => ({
+                        ...form,
+                        departure_time: event.target.value,
+                      }))}
+                    />
+                  )}
+                </Field>
+                <div className="actions">
+                  <button className="button" type="submit" disabled={savingReservation}>
+                    {savingReservation ? "Saving…" : "Save reservation"}
+                  </button>
+                </div>
+              </form>
             </section>
           )}
         </>

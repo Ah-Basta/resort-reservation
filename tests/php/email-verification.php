@@ -23,6 +23,22 @@ if (normalize_phone_identifier('0015552345678') !== '+15552345678') {
 if (normalize_phone_identifier('123') !== null) {
     throw new RuntimeException('Invalid short phone identifier was accepted.');
 }
+foreach ([
+    '+639123456789',
+    '+12125550123',
+    '+447123456789',
+    '+61412345678',
+    '+6591234567',
+] as $supportedPhone) {
+    if (!valid_supported_mobile_number($supportedPhone)) {
+        throw new RuntimeException("Supported phone number was rejected: {$supportedPhone}");
+    }
+}
+foreach (['+63912345', '+441234567890', '+61123456789', '+6512345678', '+49123456789'] as $unsupportedPhone) {
+    if (valid_supported_mobile_number($unsupportedPhone)) {
+        throw new RuntimeException("Unsupported or invalid phone number was accepted: {$unsupportedPhone}");
+    }
+}
 
 for ($attempt = 0; $attempt < 500; $attempt++) {
     $code = generate_email_verification_code();

@@ -14,6 +14,11 @@ if (-not (Test-Path (Join-Path $root 'node_modules'))) {
     throw 'JavaScript dependencies are missing. Run: .\scripts\setup-local.ps1'
 }
 
+& php scripts/check-local-database.php
+if ($LASTEXITCODE -ne 0) {
+    throw 'Database check failed. See the message above.'
+}
+
 $api = Start-Process -FilePath 'php' `
     -ArgumentList '-d upload_max_filesize=5M -d post_max_size=6M -S 127.0.0.1:8000 api/router.php' `
     -WorkingDirectory $root -NoNewWindow -PassThru

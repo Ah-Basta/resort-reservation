@@ -84,14 +84,28 @@ CREATE TABLE email_verifications (
 CREATE TABLE login_attempts (
     id BIGINT UNSIGNED AUTO_INCREMENT PRIMARY KEY,
     identity_hash CHAR(64) NOT NULL,
+    identity_label VARCHAR(190) NOT NULL,
     ip_hash CHAR(64) NOT NULL,
+    ip_address VARCHAR(45) NOT NULL,
+    user_id BIGINT UNSIGNED NULL,
     succeeded BOOLEAN NOT NULL DEFAULT FALSE,
     decision ENUM('allow', 'throttle', 'deny') NOT NULL DEFAULT 'allow',
     risk_score TINYINT UNSIGNED NOT NULL DEFAULT 0,
     attempted_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    CONSTRAINT fk_login_attempts_user FOREIGN KEY (user_id)
+        REFERENCES users(id) ON DELETE SET NULL,
     INDEX idx_login_identity_attempted (identity_hash, succeeded, attempted_at),
     INDEX idx_login_ip_attempted (ip_hash, succeeded, attempted_at),
-    INDEX idx_login_ip_decision_attempted (ip_hash, decision, attempted_at)
+    INDEX idx_login_ip_decision_attempted (ip_hash, decision, attempted_at),
+    INDEX idx_login_recent_activity (succeeded, attempted_at)
+) ENGINE=InnoDB;
+
+CREATE TABLE login_ip_lockouts (
+    ip_hash CHAR(64) PRIMARY KEY,
+    failure_count INT UNSIGNED NOT NULL DEFAULT 0,
+    locked_until DATETIME NULL,
+    last_failed_at DATETIME NOT NULL,
+    INDEX idx_login_ip_lockouts_locked_until (locked_until)
 ) ENGINE=InnoDB;
 
 CREATE TABLE login_devices (
@@ -114,6 +128,7 @@ CREATE TABLE security_events (
     severity ENUM('medium', 'high', 'critical') NOT NULL,
     event_type VARCHAR(60) NOT NULL,
     ip_hash CHAR(64) NOT NULL,
+    ip_address VARCHAR(45) NOT NULL,
     identity_hash CHAR(64) NULL,
     details JSON NULL,
     occurrences INT UNSIGNED NOT NULL DEFAULT 1,

@@ -59,6 +59,8 @@ Run:
 bash scripts/start-local.sh
 ```
 
+Before starting the website, the script checks that MySQL is reachable and the configured app database and tables exist. If the database is missing, it tells you to run `bash scripts/setup-local.sh` to create it. Setup replaces the database, so do not run it if you need to keep existing data. During local development, sign-in requests from `localhost`, `127.0.0.1`, or `::1` are accepted on any port, including when Vite selects another port because 5173 is busy. The configured ngrok development URL is accepted too.
+
 Keep the Terminal window open while you use the website. Open the address shown by the command, normally [http://localhost:5173](http://localhost:5173).
 
 Go to the system administrator sign-in page at [http://localhost:5173/#/system-admin](http://localhost:5173/#/system-admin), sign in with the email and temporary password from setup, and change the password immediately.
@@ -73,12 +75,34 @@ The setup script saves a backup of an existing `.env` file before updating its d
 
 ## If setup reports an error
 
-- **MySQL could not start:** run `sudo systemctl start mysql`, then run `bash scripts/setup-local.sh` again.
-- **Database login failed:** run the setup script again and confirm the database reset. It generates a new password and writes the matching value into `.env` automatically.
+- **MySQL could not start:** run `sudo systemctl start mysql`. Do not rerun setup unless you intend to replace the database.
+- **MySQL rejected the app credentials:** check that `RESORT_DB_USER` and `RESORT_DB_PASSWORD` in `.env` match the MySQL app account. Do not rerun setup unless you intend to replace the database; setup deletes existing app data.
 - **`php-mysql` or PDO MySQL is missing:** install it with `sudo apt install php-mysql`.
 - **Node.js is older than version 18:** install the current LTS version from [nodejs.org](https://nodejs.org/).
 
 The Linux setup script does not delete the database unless you confirm by typing `RESET`.
+
+Existing installations should apply the login activity and cooldown migration once:
+
+```bash
+sudo mysql --protocol=socket < database/login-security-activity-migration.sql
+```
+
+Fresh installations already include these tables and columns. Manager reports show successful logins, failed attempts, source IP addresses, and recorded manager-change details. After six incorrect passwords from an IP address, sign-in from that IP is paused for 30 seconds; each additional incorrect password after a cooldown doubles the next pause up to 24 hours. The counter resets after 24 hours without a failed password from that IP. This is stored in the local database and does not require a third-party service.
+
+Guest reservations start as **Pending** and are not treated as booked inventory until staff, a manager, or a system administrator confirms them. Those roles can review guest contact details, change dates and times, confirm, or cancel reservations. Confirming checks for overlapping confirmed bookings; the public availability list then marks those dates unavailable. Reservation changes are recorded in reservation history.
+
+The login reports use the IP address supplied by the web server and mask unknown account identifiers. The new security features do not send login data to an external service. If the app is later placed behind a reverse proxy, configure that proxy deliberately before relying on IP-based cooldowns; the app does not trust client-supplied forwarding headers.
+
+Guest and manager phone forms support the Philippines, United States, United Kingdom, Australia, and Singapore. Numbers are validated by country-specific length and prefix rules, then stored in international format (for example, `+639123456789`). This is local validation; it does not verify carrier or ownership and does not contact a third-party service.
+
+Guests can reserve available accommodations with arrival and departure dates and times, a guest count, and an explicit Terms & Services acceptance. The system records the acceptance in reservation history; online payment is not collected.
+
+On Windows, apply the migration to an existing installation from PowerShell in the project folder:
+
+```powershell
+Get-Content .\database\login-security-activity-migration.sql | mysql --user=root --password
+```
 
 ## Windows setup
 
@@ -129,6 +153,8 @@ You can close the Administrator PowerShell window. Open a regular PowerShell win
 Set-ExecutionPolicy -Scope Process -ExecutionPolicy Bypass
 .\scripts\start-local.ps1
 ```
+
+Before starting the website, the script checks that MySQL is reachable and the configured app database and tables exist. If the database is missing, it tells you to run `.\scripts\setup-local.ps1` to create it. Setup replaces the database, so do not run it if you need to keep existing data.
 
 Keep the window open while you use the website. Open [http://localhost:5173](http://localhost:5173), then go to [http://localhost:5173/#/system-admin](http://localhost:5173/#/system-admin). Sign in with the email and temporary password from setup and change the password immediately.
 

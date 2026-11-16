@@ -2,6 +2,8 @@ import { useEffect, useRef, useState } from "react";
 import { apiGet, apiPost, getSession } from "./api";
 import { Field, Notice, PageHeading } from "../shared/UI";
 import { formatDate, useResort } from "../shared/Store";
+import PhoneNumberField from "../shared/PhoneNumberField";
+import { formatInternationalPhone } from "../shared/phone";
 import StaffDashboard from "../staff/Staff";
 import ManagerDashboard from "../manager/Manager";
 
@@ -11,6 +13,25 @@ function splitAccountName(fullName) {
     first_name: firstName,
     last_name: lastNameParts.join(" "),
   };
+}
+
+function formatAuditDetails(details) {
+  if (!details || typeof details !== "object") return "";
+
+  function formatEntries(values, prefix = "") {
+    return Object.entries(values).flatMap(([key, value]) => {
+      const label = [prefix, key.replaceAll("_", " ")].filter(Boolean).join(" ");
+      if (Array.isArray(value)) {
+        return [`${label}: ${value.map(String).join(", ") || "none"}`];
+      }
+      if (value && typeof value === "object") {
+        return formatEntries(value, label);
+      }
+      return [`${label}: ${String(value)}`];
+    });
+  }
+
+  return formatEntries(details).join(" · ");
 }
 
 function loadTurnstile() {
@@ -240,21 +261,11 @@ export function GuestRegistration() {
                   />
                 )}
               </Field>
-              <Field label="Contact phone">
-                {(id) => (
-                  <input
-                    id={id}
-                    type="tel"
-                    autoComplete="tel"
-                    maxLength="30"
-                    required
-                    value={form.phone}
-                    onChange={(event) =>
-                      setForm({ ...form, phone: event.target.value })
-                    }
-                  />
-                )}
-              </Field>
+              <PhoneNumberField
+                label="Contact phone"
+                value={form.phone}
+                onChange={(phone) => setForm((current) => ({ ...current, phone }))}
+              />
               <PasswordField
                 label="Password (at least 12 characters)"
                 autoComplete="new-password"
@@ -484,21 +495,11 @@ function GuestAccountSettings({ user, onUserUpdated }) {
               <input id={id} type="email" value={user.email} readOnly />
             )}
           </Field>
-          <Field label="Contact phone">
-            {(id) => (
-              <input
-                id={id}
-                type="tel"
-                autoComplete="tel"
-                maxLength="30"
-                required
-                value={form.phone}
-                onChange={(event) =>
-                  setForm({ ...form, phone: event.target.value })
-                }
-              />
-            )}
-          </Field>
+          <PhoneNumberField
+            label="Contact phone"
+            value={form.phone}
+            onChange={(phone) => setForm((current) => ({ ...current, phone }))}
+          />
           <button className="button" type="submit">
             Save personal information
           </button>
@@ -722,14 +723,24 @@ function ManagerStaffPanel({
   const [notice, setNotice] = useState("");
   const [securityEvents, setSecurityEvents] = useState([]);
   const [securityEventsError, setSecurityEventsError] = useState("");
+  const [loginActivity, setLoginActivity] = useState([]);
+  const [loginAttempts, setLoginAttempts] = useState([]);
+  const [loginActivityError, setLoginActivityError] = useState("");
   const [blocksError, setBlocksError] = useState("");
   const [auditEntries, setAuditEntries] = useState([]);
   const [auditError, setAuditError] = useState("");
 
   async function refreshStaff() {
-    const [accountResult, securityResult, blockResult, auditResult] = await Promise.allSettled([
+    const [
+      accountResult,
+      securityResult,
+      loginActivityResult,
+      blockResult,
+      auditResult,
+    ] = await Promise.allSettled([
       apiGet("manager/accounts"),
       apiGet("manager/security-events"),
+      apiGet("manager/login-activity"),
       apiGet("manager/blocked-identifiers"),
       apiGet("manager/audit-log"),
     ]);
@@ -755,6 +766,13 @@ function ManagerStaffPanel({
       setSecurityEventsError("");
     } else {
       setSecurityEventsError(securityResult.reason.message);
+    }
+    if (loginActivityResult.status === "fulfilled") {
+      setLoginActivity(loginActivityResult.value.logins);
+      setLoginAttempts(loginActivityResult.value.attempts);
+      setLoginActivityError("");
+    } else {
+      setLoginActivityError(loginActivityResult.reason.message);
     }
   }
 
@@ -985,38 +1003,91 @@ function ManagerStaffPanel({
 
   return (
     <>
-      {section === "reports" && <section className="panel auth-panel">
-        <h2>Login security alerts</h2>
-        {securityEventsError ? (
-          <Notice error>{securityEventsError}</Notice>
-        ) : securityEvents.length === 0 ? (
-          <p>No high-risk login alerts in the last 24 hours.</p>
-        ) : (
-          <div className="staff-list">
-            {securityEvents.map((event) => (
-              <article
-                className="staff-list-row"
-                key={`${event.event_type}-${event.first_seen_at}`}
-              >
-                <div>
-                  <strong>
-                    {event.severity} · {event.event_type}
-                  </strong>
-                  <span>
-                    {event.details?.failed_attempts ?? 0} failed attempts
-                    {" · "}
-                    {event.details?.distinct_identities ?? 0} different
-                    account identifiers
-                  </span>
-                  <small>
-                    {event.occurrences} blocked/throttled requests ·
-                    latest {event.last_seen_at}
-                  </small>
-                </div>
-              </article>
-            ))}
-          </div>
-        )}
+      {section === "reports" && <section className="panel auth-panel login-activity-grid">
+        <div className="login-activity-column">
+          <h2>Successful logins · last 24 hours</h2>
+          {loginActivityError ? (
+            <Notice error>{loginActivityError}</Notice>
+          ) : loginActivity.length === 0 ? (
+            <p>No successful logins recorded in the last 24 hours.</p>
+          ) : (
+            <div className="staff-list">
+              {loginActivity.map((login, index) => (
+                <article
+                  className="staff-list-row"
+                  key={`${login.identity}-${login.attempted_at}-${index}`}
+                >
+                  <div>
+                    <strong>{login.identity}</strong>
+                    <span>IP address: {login.ip_address}</span>
+                    <small>{login.attempted_at}</small>
+                  </div>
+                </article>
+              ))}
+            </div>
+          )}
+        </div>
+        <div className="login-activity-column login-activity-suspicious">
+          <h2>Failed and suspicious attempts · last 24 hours</h2>
+          {securityEventsError ? (
+            <Notice error>{securityEventsError}</Notice>
+          ) : securityEvents.length > 0 ? (
+            <div className="staff-list">
+              {securityEvents.map((event) => (
+                <article
+                  className="staff-list-row"
+                  key={`${event.event_type}-${event.first_seen_at}`}
+                >
+                  <div>
+                    <strong>{event.severity} · {event.event_type.replaceAll("_", " ")}</strong>
+                    <span>
+                      IP address: {event.ip_address} · {event.details?.failed_attempts ?? 0} failed attempts
+                      {event.details?.distinct_identities
+                        ? ` · ${event.details.distinct_identities} account identifiers`
+                        : ""}
+                    </span>
+                    <small>
+                      {event.occurrences} blocked/throttled requests · latest {event.last_seen_at}
+                    </small>
+                  </div>
+                </article>
+              ))}
+            </div>
+          ) : (
+            <p>No high-risk login alerts in the last 24 hours.</p>
+          )}
+          {loginActivityError ? (
+            <Notice error>{loginActivityError}</Notice>
+          ) : loginAttempts.length === 0 ? (
+            <p>No failed sign-in attempts recorded in the last 24 hours.</p>
+          ) : (
+            <div className="staff-list">
+              {loginAttempts.map((attempt, index) => (
+                <article
+                  className="staff-list-row"
+                  key={`${attempt.identity}-${attempt.attempted_at}-${index}`}
+                >
+                  <div>
+                    <strong>{attempt.identity}</strong>
+                    <span>
+                      IP address: {attempt.ip_address} · {attempt.decision}
+                      {Number(attempt.risk_score) > 0
+                        ? ` · risk score ${attempt.risk_score}`
+                        : ""}
+                    </span>
+                    <small>
+                      {attempt.locked_until
+                        ? `IP cooldown until ${attempt.locked_until}`
+                        : `${attempt.failure_count || 1} recent failures`}
+                      {" · "}
+                      {attempt.attempted_at}
+                    </small>
+                  </div>
+                </article>
+              ))}
+            </div>
+          )}
+        </div>
       </section>}
 
       {section === "manage" && <section className="panel auth-panel">
@@ -1190,20 +1261,11 @@ function ManagerStaffPanel({
                       />
                     )}
                   </Field>
-                  <Field label="Mobile number">
-                    {(id) => (
-                      <input
-                        id={id}
-                        type="tel"
-                        value={form.phone}
-                        maxLength="30"
-                        required
-                        onChange={(event) =>
-                          setForm({ ...form, phone: event.target.value })
-                        }
-                      />
-                    )}
-                  </Field>
+                  <PhoneNumberField
+                    label="Mobile number"
+                    value={form.phone}
+                    onChange={(phone) => setForm((current) => ({ ...current, phone }))}
+                  />
                   <button className="button" type="submit">
                     Create {form.role} account
                   </button>
@@ -1266,23 +1328,13 @@ function ManagerStaffPanel({
                       />
                     )}
                   </Field>
-                  <Field label="Phone number">
-                    {(id) => (
-                      <input
-                        id={id}
-                        type="tel"
-                        value={accountEditForm.phone}
-                        maxLength="30"
-                        required
-                        onChange={(event) =>
-                          setAccountEditForm({
-                            ...accountEditForm,
-                            phone: event.target.value,
-                          })
-                        }
-                      />
-                    )}
-                  </Field>
+                  <PhoneNumberField
+                    label="Phone number"
+                    value={accountEditForm.phone}
+                    onChange={(phone) =>
+                      setAccountEditForm((current) => ({ ...current, phone }))
+                    }
+                  />
                   <div className="inline-form">
                     <button className="button" type="submit">Save changes</button>
                     <button
@@ -1308,7 +1360,7 @@ function ManagerStaffPanel({
                 </div>
                 <dl className="account-details">
                   <div><dt>Email</dt><dd>{selectedAccount.email}</dd></div>
-                  <div><dt>Phone</dt><dd>{selectedAccount.phone}</dd></div>
+                  <div><dt>Phone</dt><dd>{formatInternationalPhone(selectedAccount.phone)}</dd></div>
                   <div><dt>Created</dt><dd>{selectedAccount.created_at}</dd></div>
                   <div><dt>Last sign-in</dt><dd>{selectedAccount.last_login_at || "Never"}</dd></div>
                 </dl>
@@ -1512,7 +1564,13 @@ function ManagerStaffPanel({
                     {entry.entity_id ? ` #${entry.entity_id}` : ""}
                     {" · "}
                     {entry.manager_name || "Former manager"}
+                    {entry.target_name ? ` changed ${entry.target_name}` : ""}
                   </span>
+                  {formatAuditDetails(entry.details) && (
+                    <span>
+                      {formatAuditDetails(entry.details)}
+                    </span>
+                  )}
                   <small>{entry.created_at}</small>
                 </div>
               </article>
@@ -1730,7 +1788,7 @@ function AuthorizedPortal({ role, workspace = false }) {
                       <p key={booking.reference_code}>
                         {booking.reference_code} · {booking.accommodation_name}
                         {" · "}{formatDate(booking.starts_at.slice(0, 10))}
-                        {" · "}{booking.status}
+                        {" · "}{booking.status.charAt(0).toUpperCase() + booking.status.slice(1)}
                       </p>
                     ))
                   )}
@@ -1739,9 +1797,6 @@ function AuthorizedPortal({ role, workspace = false }) {
             </>
           ) : (
             <>
-              <p className="hint">
-                Reservation and availability data below is a local browser demo, not production database data.
-              </p>
               <StaffDashboard />
             </>
           )}

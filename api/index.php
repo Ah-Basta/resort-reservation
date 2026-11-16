@@ -27,6 +27,207 @@ function record_manager_audit(
     ]);
 }
 
+function mask_login_identity(string $identity): string
+{
+    if (str_contains($identity, '@')) {
+        [$localPart, $domain] = explode('@', $identity, 2);
+        return substr($localPart, 0, 1) . '***@' . substr($domain, 0, 180);
+    }
+
+    $suffix = substr($identity, -4);
+    return str_repeat(
+        '*',
+        min(186, max(4, strlen($identity) - strlen($suffix)))
+    ) . $suffix;
+}
+
+function validate_accommodation_image_upload(mixed $imageUpload): ?array
+{
+    if ($imageUpload === null) {
+        return null;
+    }
+    if (!is_array($imageUpload) || !isset($imageUpload['error'])) {
+        respond(422, ['error' => 'The uploaded image was not received correctly.']);
+    }
+    if ($imageUpload['error'] === UPLOAD_ERR_NO_FILE) {
+        return null;
+    }
+    if ($imageUpload['error'] !== UPLOAD_ERR_OK) {
+        respond(422, ['error' => 'The image upload failed. Choose an image under 5 MB and try again.']);
+    }
+    if (
+        !is_int($imageUpload['size'] ?? null)
+        || $imageUpload['size'] <= 0
+        || $imageUpload['size'] > 5 * 1024 * 1024
+        || !is_string($imageUpload['tmp_name'] ?? null)
+        || !is_uploaded_file($imageUpload['tmp_name'])
+        || !function_exists('finfo_open')
+    ) {
+        respond(422, ['error' => 'Choose a valid image under 5 MB.']);
+    }
+
+    $fileInfo = new finfo(FILEINFO_MIME_TYPE);
+    $mimeType = $fileInfo->file($imageUpload['tmp_name']);
+    $imageInfo = getimagesize($imageUpload['tmp_name']);
+    $allowedImages = [
+        'image/jpeg' => ['jpg', IMAGETYPE_JPEG],
+        'image/png' => ['png', IMAGETYPE_PNG],
+        'image/webp' => ['webp', IMAGETYPE_WEBP],
+    ];
+    if (
+        !is_string($mimeType)
+        || !isset($allowedImages[$mimeType])
+        || $imageInfo === false
+        || $imageInfo[2] !== $allowedImages[$mimeType][1]
+    ) {
+        respond(422, ['error' => 'Use a JPEG, PNG, or WebP image.']);
+    }
+
+    return [
+        'extension' => $allowedImages[$mimeType][0],
+        'tmp_name' => $imageUpload['tmp_name'],
+    ];
+}
+
+function save_accommodation_image(
+    PDO $pdo,
+    int $accommodationId,
+    string $name,
+    array $image
+): array {
+    $imageDirectory = dirname(__DIR__) . '/images';
+    if (!is_dir($imageDirectory) && !mkdir($imageDirectory, 0755, true) && !is_dir($imageDirectory)) {
+        throw new RuntimeException('The image folder could not be created.');
+    }
+    if (!is_writable($imageDirectory)) {
+        throw new RuntimeException('The image folder is not writable by the web server.');
+    }
+
+    $safeBaseName = preg_replace('/[^\p{L}\p{N} _.-]/u', '', $name);
+    $safeBaseName = trim((string) preg_replace('/\s+/', ' ', $safeBaseName), " .-_");
+    if ($safeBaseName === '') {
+        $safeBaseName = 'Accommodation-' . $accommodationId;
+    }
+    $safeBaseName = trim(mb_strcut($safeBaseName, 0, 180, 'UTF-8'), " .-_");
+    $fileName = $safeBaseName . '.' . $image['extension'];
+    $suffix = 2;
+    while (
+        file_exists($imageDirectory . '/' . $fileName)
+        || is_link($imageDirectory . '/' . $fileName)
+    ) {
+        $fileName = $safeBaseName . '-' . $suffix . '.' . $image['extension'];
+        $suffix++;
+    }
+
+    $filesystemPath = $imageDirectory . '/' . $fileName;
+    if (!move_uploaded_file($image['tmp_name'], $filesystemPath)) {
+        throw new RuntimeException('The uploaded image could not be saved to the images folder.');
+    }
+
+    $imagePath = '/images/' . rawurlencode($fileName);
+    try {
+        $existingImage = $pdo->prepare(
+            'SELECT id FROM accommodation_images
+             WHERE accommodation_id = :id
+             ORDER BY sort_order, id LIMIT 1 FOR UPDATE'
+        );
+        $existingImage->execute(['id' => $accommodationId]);
+        $imageId = $existingImage->fetchColumn();
+        if ($imageId === false) {
+            $saveImage = $pdo->prepare(
+                'INSERT INTO accommodation_images
+                    (accommodation_id, image_path, alt_text, sort_order)
+                 VALUES (:id, :path, :alt, 0)'
+            );
+            $saveImage->execute([
+                'id' => $accommodationId,
+                'path' => $imagePath,
+                'alt' => $name,
+            ]);
+        } else {
+            $saveImage = $pdo->prepare(
+                'UPDATE accommodation_images
+                 SET image_path = :path, alt_text = :alt
+                 WHERE id = :image_id'
+            );
+            $saveImage->execute([
+                'path' => $imagePath,
+                'alt' => $name,
+                'image_id' => $imageId,
+            ]);
+        }
+    } catch (Throwable $error) {
+        if (is_file($filesystemPath) && !unlink($filesystemPath)) {
+            throw new RuntimeException('The failed accommodation image could not be removed.', 0, $error);
+        }
+        throw $error;
+    }
+
+    return ['filesystem_path' => $filesystemPath, 'image_path' => $imagePath];
+}
+
+function record_login_attempt(
+    PDO $pdo,
+    string $identityHash,
+    string $identityLabel,
+    string $ipHash,
+    string $ipAddress,
+    ?int $userId,
+    string $decision,
+    int $riskScore
+): int {
+    $record = $pdo->prepare(
+        'INSERT INTO login_attempts
+            (identity_hash, identity_label, ip_hash, ip_address, user_id,
+             succeeded, decision, risk_score)
+         VALUES (:identity, :identity_label, :ip, :ip_address, :user_id,
+                 0, :decision, :risk_score)'
+    );
+    $record->execute([
+        'identity' => $identityHash,
+        'identity_label' => $identityLabel,
+        'ip' => $ipHash,
+        'ip_address' => $ipAddress,
+        'user_id' => $userId,
+        'decision' => $decision,
+        'risk_score' => $riskScore,
+    ]);
+
+    return (int) $pdo->lastInsertId();
+}
+
+function record_login_security_event(
+    PDO $pdo,
+    string $alertKey,
+    string $severity,
+    string $eventType,
+    string $ipHash,
+    string $ipAddress,
+    string $identityHash,
+    array $details
+): void {
+    $event = $pdo->prepare(
+        "INSERT INTO security_events
+            (alert_key, severity, event_type, ip_hash, ip_address,
+             identity_hash, details)
+         VALUES
+            (:alert_key, :severity, :event_type, :ip_hash, :ip_address,
+             :identity_hash, :details)
+         ON DUPLICATE KEY UPDATE
+            occurrences = occurrences + 1,
+            last_seen_at = CURRENT_TIMESTAMP"
+    );
+    $event->execute([
+        'alert_key' => $alertKey,
+        'severity' => $severity,
+        'event_type' => $eventType,
+        'ip_hash' => $ipHash,
+        'ip_address' => $ipAddress,
+        'identity_hash' => $identityHash,
+        'details' => json_encode($details, JSON_THROW_ON_ERROR),
+    ]);
+}
+
 function parse_reservation_date(mixed $value): ?DateTimeImmutable
 {
     if (!is_string($value)) {
@@ -44,6 +245,15 @@ function parse_reservation_date(mixed $value): ?DateTimeImmutable
     }
 
     return $date;
+}
+
+function parse_reservation_time(mixed $value): ?string
+{
+    if (!is_string($value) || preg_match('/^(?:[01]\d|2[0-3]):[0-5]\d$/', $value) !== 1) {
+        return null;
+    }
+
+    return $value;
 }
 
 function reservation_conflicts(array $reservations, string $start, string $end): bool
@@ -133,7 +343,7 @@ try {
                     DATE(starts_at) AS starts_on,
                     DATE(ends_at) AS ends_on
              FROM reservations
-             WHERE status IN ('pending', 'confirmed')
+             WHERE status = 'confirmed'
                AND starts_at < :range_end
                AND ends_at > :range_start"
         );
@@ -202,6 +412,25 @@ try {
         respond(200, ['reservations' => $query->fetchAll()]);
     }
 
+    if ($method === 'GET' && $route === 'staff/reservations') {
+        require_role('staff', 'manager', 'system_admin');
+        $reservations = database()->query(
+            'SELECT r.reference_code, guest.full_name AS guest_name,
+                    guest.email AS guest_email, guest.phone AS guest_phone,
+                    accommodation.id AS accommodation_id,
+                    accommodation.name AS accommodation_name,
+                    accommodation.pricing_unit,
+                    r.starts_at, r.ends_at, r.guest_count, r.status,
+                    r.total_price, r.created_at, r.cancelled_at
+             FROM reservations AS r
+             JOIN users AS guest ON guest.id = r.guest_id
+             JOIN accommodations AS accommodation
+               ON accommodation.id = r.accommodation_id
+             ORDER BY r.created_at DESC'
+        )->fetchAll();
+        respond(200, ['reservations' => $reservations]);
+    }
+
     if ($method === 'POST' && $route === 'guest/reservations') {
         $guest = require_role('guest');
         $input = request_data();
@@ -212,20 +441,44 @@ try {
         );
         $arrival = parse_reservation_date($input['arrival'] ?? null);
         $departure = parse_reservation_date($input['departure'] ?? null);
+        $arrivalTime = parse_reservation_time($input['arrival_time'] ?? '15:00');
+        $departureTime = parse_reservation_time($input['departure_time'] ?? '11:00');
         $guestCount = filter_var(
             $input['guests'] ?? null,
             FILTER_VALIDATE_INT,
             ['options' => ['min_range' => 1, 'max_range' => 100]]
         );
+        if (($input['terms_accepted'] ?? false) !== true) {
+            respond(422, ['error' => 'Review and accept the Terms & Services before booking.']);
+        }
         if (
             $accommodationId === false
             || $arrival === null
             || $departure === null
+            || $arrivalTime === null
+            || $departureTime === null
             || $guestCount === false
-            || $arrival->format('Y-m-d') < date('Y-m-d')
             || $departure < $arrival
         ) {
-            respond(422, ['error' => 'Choose valid dates, accommodation, and guest count.']);
+            respond(422, ['error' => 'Choose valid dates, times, accommodation, and guest count.']);
+        }
+
+        $startAt = DateTimeImmutable::createFromFormat(
+            '!Y-m-d H:i',
+            $arrival->format('Y-m-d') . ' ' . $arrivalTime
+        );
+        $endAt = DateTimeImmutable::createFromFormat(
+            '!Y-m-d H:i',
+            $departure->format('Y-m-d') . ' ' . $departureTime
+        );
+        $now = new DateTimeImmutable();
+        if (
+            $startAt === false
+            || $endAt === false
+            || $startAt < $now
+            || $endAt <= $startAt
+        ) {
+            respond(422, ['error' => 'Choose a future arrival and a later departure time.']);
         }
 
         $pdo = database();
@@ -256,9 +509,18 @@ try {
                 $accommodation['pricing_unit'] === 'day'
                 && $departure->format('Y-m-d') === $arrival->format('Y-m-d')
             ) {
-                $end = $arrival->modify('+1 day')->format('Y-m-d');
+                $end = $departure->format('Y-m-d');
+            } elseif (
+                $accommodation['pricing_unit'] === 'night'
+                && $departure->format('Y-m-d') === $arrival->format('Y-m-d')
+            ) {
+                $pdo->rollBack();
+                respond(422, ['error' => 'Overnight stays must check out on a later date.']);
             }
-            if ($end <= $start) {
+            if (
+                $end < $start
+                || ($end === $start && $accommodation['pricing_unit'] !== 'day')
+            ) {
                 $pdo->rollBack();
                 respond(422, ['error' => 'Check-out must be after check-in.']);
             }
@@ -270,22 +532,25 @@ try {
             $conflict = $pdo->prepare(
                 "SELECT id FROM reservations
                  WHERE accommodation_id = :accommodation_id
-                   AND status IN ('pending', 'confirmed')
+                   AND status = 'confirmed'
                    AND starts_at < :ends_at
                    AND ends_at > :starts_at
                  LIMIT 1"
             );
             $conflict->execute([
                 'accommodation_id' => $accommodationId,
-                'starts_at' => $start . ' 00:00:00',
-                'ends_at' => $end . ' 00:00:00',
+                'starts_at' => $startAt->format('Y-m-d H:i:s'),
+                'ends_at' => $endAt->format('Y-m-d H:i:s'),
             ]);
             if ($conflict->fetchColumn() !== false) {
                 $pdo->rollBack();
                 respond(409, ['error' => 'This accommodation was just booked for those dates. Choose different dates.']);
             }
 
-            $units = $arrival->diff(new DateTimeImmutable($end))->days;
+            $units = $arrival->diff($departure)->days;
+            if ($accommodation['pricing_unit'] === 'day') {
+                $units = max(1, $units);
+            }
             $unitPrice = (float) $accommodation['price'];
             $totalPrice = number_format($unitPrice * $units, 2, '.', '');
             $reference = 'RR' . strtoupper(bin2hex(random_bytes(6)));
@@ -295,14 +560,14 @@ try {
                      guest_count, unit_price, pricing_unit, total_price, status)
                  VALUES
                     (:reference, :guest_id, :accommodation_id, :starts_at, :ends_at,
-                     :guest_count, :unit_price, :pricing_unit, :total_price, 'confirmed')"
+                     :guest_count, :unit_price, :pricing_unit, :total_price, 'pending')"
             );
             $create->execute([
                 'reference' => $reference,
                 'guest_id' => $guest['id'],
                 'accommodation_id' => $accommodationId,
-                'starts_at' => $start . ' 00:00:00',
-                'ends_at' => $end . ' 00:00:00',
+                'starts_at' => $startAt->format('Y-m-d H:i:s'),
+                'ends_at' => $endAt->format('Y-m-d H:i:s'),
                 'guest_count' => $guestCount,
                 'unit_price' => $unitPrice,
                 'pricing_unit' => $accommodation['pricing_unit'],
@@ -319,7 +584,9 @@ try {
                 'guest_id' => $guest['id'],
                 'new_values' => json_encode([
                     'reference_code' => $reference,
-                    'status' => 'confirmed',
+                    'status' => 'pending',
+                    'terms_accepted' => true,
+                    'terms_accepted_at' => date(DATE_ATOM),
                 ], JSON_THROW_ON_ERROR),
             ]);
             $pdo->commit();
@@ -334,14 +601,170 @@ try {
             'reservation' => [
                 'reference_code' => $reference,
                 'accommodation_name' => $accommodation['name'],
-                'starts_at' => $start,
-                'ends_at' => $end,
+                'starts_at' => $startAt->format('Y-m-d H:i:s'),
+                'ends_at' => $endAt->format('Y-m-d H:i:s'),
                 'guest_count' => (int) $guestCount,
                 'total_price' => $totalPrice,
-                'status' => 'confirmed',
+                'status' => 'pending',
             ],
-            'message' => 'Your reservation is confirmed. No payment has been collected.',
+            'message' => 'Your reservation request is pending resort confirmation. No payment has been collected.',
         ]);
+    }
+
+    if (
+        $method === 'POST'
+        && preg_match('#^reservations/([A-Z0-9]+)/update$#', $route, $reservationRoute) === 1
+    ) {
+        $actor = require_role('staff', 'manager', 'system_admin');
+        $input = request_data();
+        $status = $input['status'] ?? null;
+        $arrival = parse_reservation_date($input['arrival'] ?? null);
+        $departure = parse_reservation_date($input['departure'] ?? null);
+        $arrivalTime = parse_reservation_time($input['arrival_time'] ?? null);
+        $departureTime = parse_reservation_time($input['departure_time'] ?? null);
+        if (
+            !in_array($status, ['pending', 'confirmed', 'cancelled'], true)
+            || $arrival === null
+            || $departure === null
+            || $arrivalTime === null
+            || $departureTime === null
+        ) {
+            respond(422, ['error' => 'Choose a valid status and future reservation dates and times.']);
+        }
+
+        $pdo = database();
+        $pdo->beginTransaction();
+        try {
+            $lookup = $pdo->prepare(
+                'SELECT r.id, r.status, r.starts_at, r.ends_at, r.guest_count,
+                        r.unit_price, r.pricing_unit, r.total_price,
+                        r.accommodation_id, a.name AS accommodation_name
+                 FROM reservations AS r
+                 JOIN accommodations AS a ON a.id = r.accommodation_id
+                 WHERE r.reference_code = :reference
+                 FOR UPDATE'
+            );
+            $lookup->execute(['reference' => $reservationRoute[1]]);
+            $booking = $lookup->fetch();
+            if ($booking === false) {
+                $pdo->rollBack();
+                respond(404, ['error' => 'Reservation not found.']);
+            }
+
+            $accommodationLock = $pdo->prepare(
+                'SELECT id FROM accommodations WHERE id = :id FOR UPDATE'
+            );
+            $accommodationLock->execute(['id' => $booking['accommodation_id']]);
+            $startAt = DateTimeImmutable::createFromFormat(
+                '!Y-m-d H:i',
+                $arrival->format('Y-m-d') . ' ' . $arrivalTime
+            );
+            $endAt = DateTimeImmutable::createFromFormat(
+                '!Y-m-d H:i',
+                $departure->format('Y-m-d') . ' ' . $departureTime
+            );
+            if (
+                $startAt === false
+                || $endAt === false
+                || ($startAt < new DateTimeImmutable() && $status !== 'cancelled')
+                || $endAt <= $startAt
+                || (
+                    $booking['pricing_unit'] === 'night'
+                    && $departure->format('Y-m-d') === $arrival->format('Y-m-d')
+                )
+                || (
+                    $booking['pricing_unit'] !== 'day'
+                    && $departure->format('Y-m-d') === $arrival->format('Y-m-d')
+                )
+            ) {
+                $pdo->rollBack();
+                respond(422, ['error' => 'Choose a future arrival and a later departure time. Overnight stays must depart on a later date.']);
+            }
+
+            if ($status !== 'cancelled') {
+                $conflict = $pdo->prepare(
+                    "SELECT id FROM reservations
+                     WHERE accommodation_id = :accommodation_id
+                       AND reference_code <> :reference
+                       AND status = 'confirmed'
+                       AND starts_at < :ends_at
+                       AND ends_at > :starts_at
+                     LIMIT 1"
+                );
+                $conflict->execute([
+                    'accommodation_id' => $booking['accommodation_id'],
+                    'reference' => $reservationRoute[1],
+                    'starts_at' => $startAt->format('Y-m-d H:i:s'),
+                    'ends_at' => $endAt->format('Y-m-d H:i:s'),
+                ]);
+                if ($conflict->fetchColumn() !== false) {
+                    $pdo->rollBack();
+                    respond(409, ['error' => 'Another confirmed reservation already uses those dates.']);
+                }
+            }
+
+            $units = $arrival->diff($departure)->days;
+            if ($booking['pricing_unit'] === 'day') {
+                $units = max(1, $units);
+            }
+            $totalPrice = number_format(
+                (float) $booking['unit_price'] * $units,
+                2,
+                '.',
+                ''
+            );
+            $cancelledAt = $status === 'cancelled' ? date('Y-m-d H:i:s') : null;
+            $update = $pdo->prepare(
+                'UPDATE reservations
+                 SET starts_at = :starts_at, ends_at = :ends_at,
+                     total_price = :total_price, status = :status,
+                     cancelled_at = :cancelled_at
+                 WHERE id = :id'
+            );
+            $update->execute([
+                'starts_at' => $startAt->format('Y-m-d H:i:s'),
+                'ends_at' => $endAt->format('Y-m-d H:i:s'),
+                'total_price' => $totalPrice,
+                'status' => $status,
+                'cancelled_at' => $cancelledAt,
+                'id' => $booking['id'],
+            ]);
+
+            $oldValues = [
+                'status' => $booking['status'],
+                'starts_at' => $booking['starts_at'],
+                'ends_at' => $booking['ends_at'],
+                'total_price' => $booking['total_price'],
+            ];
+            $newValues = [
+                'status' => $status,
+                'starts_at' => $startAt->format('Y-m-d H:i:s'),
+                'ends_at' => $endAt->format('Y-m-d H:i:s'),
+                'total_price' => $totalPrice,
+            ];
+            $history = $pdo->prepare(
+                'INSERT INTO reservation_history
+                    (reservation_id, performed_by, action, old_values, new_values)
+                 VALUES (:reservation_id, :performed_by, :action, :old_values, :new_values)'
+            );
+            $history->execute([
+                'reservation_id' => $booking['id'],
+                'performed_by' => $actor['id'],
+                'action' => $status === 'cancelled'
+                    ? 'cancelled'
+                    : ($status !== $booking['status'] ? 'status_changed' : 'rescheduled'),
+                'old_values' => json_encode($oldValues, JSON_THROW_ON_ERROR),
+                'new_values' => json_encode($newValues, JSON_THROW_ON_ERROR),
+            ]);
+            $pdo->commit();
+        } catch (Throwable $error) {
+            if ($pdo->inTransaction()) {
+                $pdo->rollBack();
+            }
+            throw $error;
+        }
+
+        respond(200, ['message' => 'Reservation updated.', 'reservation' => $newValues]);
     }
 
     if ($method === 'POST' && $route === 'auth/register') {
@@ -364,6 +787,7 @@ try {
             || strlen($email) > 190
             || !valid_text($phoneInput, 30)
             || $phone === null
+            || !valid_supported_mobile_number($phone)
             || !valid_password($password)
         ) {
             respond(422, [
@@ -703,7 +1127,11 @@ try {
         }
 
         $identityHash = secure_hash($identity);
-        $ipHash = secure_hash((string) ($_SERVER['REMOTE_ADDR'] ?? 'unknown'));
+        $remoteIp = $_SERVER['REMOTE_ADDR'] ?? 'unknown';
+        $ipAddress = is_string($remoteIp) && filter_var($remoteIp, FILTER_VALIDATE_IP)
+            ? $remoteIp
+            : 'unknown';
+        $ipHash = secure_hash($ipAddress);
         $lookup = database()->prepare(
             'SELECT id, full_name, email, phone, password_hash, role,
                     account_status, must_change_password, email_verified_at
@@ -713,6 +1141,63 @@ try {
         );
         $lookup->execute(['email' => $identity, 'phone' => $identity]);
         $user = $lookup->fetch();
+        $userId = $user === false ? null : (int) $user['id'];
+        $identityLabel = $user === false
+            ? mask_login_identity($identity)
+            : $user['full_name'];
+
+        $lockout = database()->prepare(
+            'SELECT failure_count,
+                    last_failed_at >=
+                        (CURRENT_TIMESTAMP - INTERVAL 24 HOUR) AS recent,
+                    CASE
+                        WHEN locked_until > CURRENT_TIMESTAMP
+                        THEN GREATEST(
+                            1,
+                            TIMESTAMPDIFF(SECOND, CURRENT_TIMESTAMP, locked_until)
+                        )
+                        ELSE 0
+                    END AS retry_after
+             FROM login_ip_lockouts
+             WHERE ip_hash = :ip'
+        );
+        $lockout->execute(['ip' => $ipHash]);
+        $activeLockout = $lockout->fetch();
+        if ($activeLockout !== false && (int) $activeLockout['retry_after'] > 0) {
+            $retryAfter = (int) $activeLockout['retry_after'];
+            record_login_attempt(
+                database(),
+                $identityHash,
+                $identityLabel,
+                $ipHash,
+                $ipAddress,
+                $userId,
+                'throttle',
+                100
+            );
+            record_login_security_event(
+                database(),
+                secure_hash('login-cooldown:' . $ipHash . ':' . gmdate('YmdHi')),
+                'high',
+                'login_cooldown',
+                $ipHash,
+                $ipAddress,
+                $identityHash,
+                [
+                    'failed_attempts' => (int) $activeLockout['failure_count'],
+                    'retry_after' => $retryAfter,
+                ]
+            );
+            header('Retry-After: ' . $retryAfter);
+            respond(429, [
+                'error' => 'Sign-in is temporarily locked after repeated incorrect passwords.',
+                'retry_after' => $retryAfter,
+            ]);
+        }
+        $cooldownHistory = $activeLockout !== false
+            && (int) $activeLockout['recent'] === 1
+            && (int) $activeLockout['failure_count'] >= 6;
+
         $deviceCookie = $_COOKIE['resort_device'] ?? '';
         $knownDevice = false;
 
@@ -775,28 +1260,21 @@ try {
             && $risk['alert']
         ) {
             $bucket = gmdate('YmdHi');
-            $alertKey = secure_hash("login-spray:{$ipHash}:{$bucket}");
-            $event = database()->prepare(
-                "INSERT INTO security_events
-                    (alert_key, severity, event_type, ip_hash, identity_hash, details)
-                 VALUES
-                    (:alert_key, 'high', 'credential_spray', :ip_hash,
-                     :identity_hash, :details)
-                 ON DUPLICATE KEY UPDATE
-                    occurrences = occurrences + 1,
-                    last_seen_at = CURRENT_TIMESTAMP"
-            );
-            $event->execute([
-                'alert_key' => $alertKey,
-                'ip_hash' => $ipHash,
-                'identity_hash' => $identityHash,
-                'details' => json_encode([
+            record_login_security_event(
+                database(),
+                secure_hash("login-spray:{$ipHash}:{$bucket}"),
+                'high',
+                'credential_spray',
+                $ipHash,
+                $ipAddress,
+                $identityHash,
+                [
                     'failed_attempts' => (int) ($ipStats['failures'] ?? 0),
                     'distinct_identities' => (int) ($ipStats['identities'] ?? 0),
                     'identity_failures' => $identityFailures,
                     'risk_score' => $risk['score'],
-                ], JSON_THROW_ON_ERROR),
-            ]);
+                ]
+            );
         }
 
         $captchaConfigured = turnstile_site_key() !== null;
@@ -822,19 +1300,25 @@ try {
             }
         }
 
-        $record = database()->prepare(
-            'INSERT INTO login_attempts
-                (identity_hash, ip_hash, succeeded, decision, risk_score)
-             VALUES (:identity, :ip, 0, :decision, :risk_score)'
-        );
+        if (
+            !$captchaConfigured
+            && $cooldownHistory
+            && $risk['decision'] === 'throttle'
+        ) {
+            $risk['decision'] = 'allow';
+        }
 
         if ($risk['decision'] !== 'allow') {
-            $record->execute([
-                'identity' => $identityHash,
-                'ip' => $ipHash,
-                'decision' => $risk['decision'],
-                'risk_score' => $risk['score'],
-            ]);
+            record_login_attempt(
+                database(),
+                $identityHash,
+                $identityLabel,
+                $ipHash,
+                $ipAddress,
+                $userId,
+                $risk['decision'],
+                $risk['score']
+            );
 
             if ($risk['decision'] === 'deny') {
                 respond(401, ['error' => 'The sign-in details are not valid.']);
@@ -866,21 +1350,94 @@ try {
                 || $user['email_verified_at'] !== null
             );
 
-        $record->execute([
-            'identity' => $identityHash,
-            'ip' => $ipHash,
-            'decision' => 'allow',
-            'risk_score' => $risk['score'],
-        ]);
-        $attemptId = database()->lastInsertId();
+        $attemptId = record_login_attempt(
+            database(),
+            $identityHash,
+            $identityLabel,
+            $ipHash,
+            $ipAddress,
+            $userId,
+            'allow',
+            $risk['score']
+        );
         if ($accepted) {
             $markSuccess = database()->prepare(
-                'UPDATE login_attempts SET succeeded = 1 WHERE id = :id'
+                'UPDATE login_attempts
+                 SET succeeded = 1, user_id = :user_id
+                 WHERE id = :id'
             );
-            $markSuccess->execute(['id' => $attemptId]);
+            $markSuccess->execute(['user_id' => $userId, 'id' => $attemptId]);
         }
 
         if (!$accepted) {
+            if (!$passwordMatches) {
+                $pdo = database();
+                $pdo->beginTransaction();
+                try {
+                    $createLockout = $pdo->prepare(
+                        'INSERT IGNORE INTO login_ip_lockouts
+                            (ip_hash, failure_count, last_failed_at)
+                         VALUES (:ip, 0, CURRENT_TIMESTAMP)'
+                    );
+                    $createLockout->execute(['ip' => $ipHash]);
+                    $lockoutStateQuery = $pdo->prepare(
+                        'SELECT failure_count,
+                                last_failed_at >=
+                                    (CURRENT_TIMESTAMP - INTERVAL 24 HOUR) AS recent
+                         FROM login_ip_lockouts
+                         WHERE ip_hash = :ip
+                         FOR UPDATE'
+                    );
+                    $lockoutStateQuery->execute(['ip' => $ipHash]);
+                    $lockoutState = $lockoutStateQuery->fetch();
+                    $failureCount = (int) $lockoutState['recent'] === 1
+                        ? (int) $lockoutState['failure_count'] + 1
+                        : 1;
+                    $cooldownSeconds = login_cooldown_seconds($failureCount);
+                    $saveLockout = $pdo->prepare(
+                        'UPDATE login_ip_lockouts
+                         SET failure_count = :failure_count,
+                             last_failed_at = CURRENT_TIMESTAMP,
+                             locked_until = ' . ($cooldownSeconds > 0
+                                ? 'DATE_ADD(CURRENT_TIMESTAMP, INTERVAL '
+                                    . $cooldownSeconds . ' SECOND)'
+                                : 'NULL') . '
+                         WHERE ip_hash = :ip'
+                    );
+                    $saveLockout->execute([
+                        'failure_count' => $failureCount,
+                        'ip' => $ipHash,
+                    ]);
+                    $pdo->commit();
+                } catch (Throwable $error) {
+                    if ($pdo->inTransaction()) {
+                        $pdo->rollBack();
+                    }
+                    throw $error;
+                }
+
+                if ($cooldownSeconds > 0) {
+                    record_login_security_event(
+                        $pdo,
+                        secure_hash('login-cooldown:' . $ipHash . ':' . gmdate('YmdHi')),
+                        'high',
+                        'login_cooldown',
+                        $ipHash,
+                        $ipAddress,
+                        $identityHash,
+                        [
+                            'failed_attempts' => $failureCount,
+                            'cooldown_seconds' => $cooldownSeconds,
+                        ]
+                    );
+                    header('Retry-After: ' . $cooldownSeconds);
+                    respond(429, [
+                        'error' => 'Sign-in is temporarily locked after repeated incorrect passwords.',
+                        'retry_after' => $cooldownSeconds,
+                    ]);
+                }
+            }
+
             respond(401, ['error' => 'The sign-in details are not valid.']);
         }
 
@@ -955,6 +1512,7 @@ try {
             || mb_strlen($name) > 150
             || !valid_text($phoneInput, 30)
             || $phone === null
+            || !valid_supported_mobile_number($phone)
         ) {
             respond(422, ['error' => 'Enter a valid first name, optional last name, and phone number.']);
         }
@@ -1084,6 +1642,7 @@ try {
         require_role('manager', 'system_admin');
         $reservations = database()->query(
             'SELECT r.reference_code, guest.full_name AS guest_name,
+                    guest.email AS guest_email, guest.phone AS guest_phone,
                     accommodation.id AS accommodation_id,
                     accommodation.name AS accommodation_name,
                     r.starts_at, r.ends_at, r.guest_count, r.status,
@@ -1128,11 +1687,20 @@ try {
 
     if ($method === 'POST' && $route === 'manager/accommodations') {
         $manager = require_role('manager', 'system_admin');
-        $input = request_data();
-        if (($input['confirm'] ?? false) !== true) {
+        $contentType = strtolower(trim(explode(
+            ';',
+            $_SERVER['CONTENT_TYPE'] ?? ''
+        )[0]));
+        if ($contentType !== 'multipart/form-data') {
+            respond(415, ['error' => 'Accommodation creation must use multipart form data.']);
+        }
+
+        $input = $_POST;
+        if (($input['confirm'] ?? null) !== '1') {
             respond(422, ['error' => 'Confirm creation of this accommodation.']);
         }
 
+        $image = validate_accommodation_image_upload($_FILES['image'] ?? null);
         $nameInput = $input['name'] ?? null;
         $descriptionInput = $input['description'] ?? '';
         $capacity = filter_var(
@@ -1179,6 +1747,7 @@ try {
         $name = trim($nameInput);
         $description = trim($descriptionInput);
         $price = number_format((float) $priceInput, 2, '.', '');
+        $uploadedImagePath = null;
         $pdo->beginTransaction();
         try {
             $duplicate = $pdo->prepare(
@@ -1207,6 +1776,15 @@ try {
                 'is_public' => (int) $isPublic,
             ]);
             $accommodationId = (int) $pdo->lastInsertId();
+            if ($image !== null) {
+                $savedImage = save_accommodation_image(
+                    $pdo,
+                    $accommodationId,
+                    $name,
+                    $image
+                );
+                $uploadedImagePath = $savedImage['filesystem_path'];
+            }
             record_manager_audit(
                 $pdo,
                 (int) $manager['id'],
@@ -1218,12 +1796,18 @@ try {
                     'category' => $categoryRow['name'],
                     'capacity' => $capacity,
                     'is_public' => $isPublic,
+                    'image_changed' => $image !== null,
                 ]
             );
             $pdo->commit();
         } catch (PDOException $error) {
             if ($pdo->inTransaction()) {
                 $pdo->rollBack();
+            }
+            if ($uploadedImagePath !== null && is_file($uploadedImagePath)) {
+                if (!unlink($uploadedImagePath)) {
+                    throw new RuntimeException('The failed accommodation image could not be removed.', 0, $error);
+                }
             }
             if ($error->getCode() === '23000') {
                 respond(409, ['error' => 'An accommodation already uses that name.']);
@@ -1232,6 +1816,11 @@ try {
         } catch (Throwable $error) {
             if ($pdo->inTransaction()) {
                 $pdo->rollBack();
+            }
+            if ($uploadedImagePath !== null && is_file($uploadedImagePath)) {
+                if (!unlink($uploadedImagePath)) {
+                    throw new RuntimeException('The failed accommodation image could not be removed.', 0, $error);
+                }
             }
             throw $error;
         }
@@ -1291,52 +1880,8 @@ try {
             respond(422, ['error' => 'Enter valid accommodation details, category, capacity, price, pricing unit, and visibility.']);
         }
 
-        $imageUpload = $_FILES['image'] ?? null;
-        if (
-            $imageUpload !== null
-            && (!is_array($imageUpload) || !isset($imageUpload['error']))
-        ) {
-            respond(422, ['error' => 'The uploaded image was not received correctly.']);
-        }
-        if (
-            $imageUpload !== null
-            && $imageUpload['error'] !== UPLOAD_ERR_OK
-            && $imageUpload['error'] !== UPLOAD_ERR_NO_FILE
-        ) {
-            respond(422, ['error' => 'The image upload failed. Choose an image under 5 MB and try again.']);
-        }
-        $hasImageUpload = $imageUpload !== null
-            && $imageUpload['error'] === UPLOAD_ERR_OK;
-        $imageExtension = null;
-        if ($hasImageUpload) {
-            if (
-                !is_int($imageUpload['size'] ?? null)
-                || $imageUpload['size'] <= 0
-                || $imageUpload['size'] > 5 * 1024 * 1024
-                || !is_string($imageUpload['tmp_name'] ?? null)
-                || !is_uploaded_file($imageUpload['tmp_name'])
-                || !function_exists('finfo_open')
-            ) {
-                respond(422, ['error' => 'Choose a valid image under 5 MB.']);
-            }
-            $fileInfo = new finfo(FILEINFO_MIME_TYPE);
-            $mimeType = $fileInfo->file($imageUpload['tmp_name']);
-            $imageInfo = getimagesize($imageUpload['tmp_name']);
-            $allowedImages = [
-                'image/jpeg' => ['jpg', IMAGETYPE_JPEG],
-                'image/png' => ['png', IMAGETYPE_PNG],
-                'image/webp' => ['webp', IMAGETYPE_WEBP],
-            ];
-            if (
-                !is_string($mimeType)
-                || !isset($allowedImages[$mimeType])
-                || $imageInfo === false
-                || $imageInfo[2] !== $allowedImages[$mimeType][1]
-            ) {
-                respond(422, ['error' => 'Use a JPEG, PNG, or WebP image.']);
-            }
-            $imageExtension = $allowedImages[$mimeType][0];
-        }
+        $image = validate_accommodation_image_upload($_FILES['image'] ?? null);
+        $hasImageUpload = $image !== null;
 
         $pdo = database();
         $category = $pdo->prepare(
@@ -1350,12 +1895,14 @@ try {
         $name = trim($nameInput);
         $description = trim($descriptionInput);
         $price = number_format((float) $priceInput, 2, '.', '');
-        $imageDirectory = dirname(__DIR__) . '/images';
         $uploadedImagePath = null;
         $pdo->beginTransaction();
         try {
             $lookup = $pdo->prepare(
                 'SELECT accommodation.id, accommodation.name,
+                        accommodation.description, accommodation.type_id,
+                        accommodation.capacity, accommodation.price,
+                        accommodation.pricing_unit, accommodation.is_public,
                         accommodation.operational_status
                  FROM accommodations AS accommodation
                  WHERE accommodation.id = :id
@@ -1400,64 +1947,24 @@ try {
                 'id' => $id,
             ]);
 
+            $changedFields = array_values(array_filter([
+                $accommodation['name'] !== $name ? 'name' : null,
+                $accommodation['description'] !== ($description === '' ? null : $description)
+                    ? 'description'
+                    : null,
+                (int) $accommodation['type_id'] !== (int) $typeId ? 'category' : null,
+                (int) $accommodation['capacity'] !== (int) $capacity ? 'capacity' : null,
+                (float) $accommodation['price'] !== (float) $price ? 'price' : null,
+                $accommodation['pricing_unit'] !== $pricingUnit ? 'pricing_unit' : null,
+                (bool) $accommodation['is_public'] !== ($isPublicInput === '1')
+                    ? 'visibility'
+                    : null,
+            ]));
+
             if ($hasImageUpload) {
-                if (!is_dir($imageDirectory) && !mkdir($imageDirectory, 0755, true) && !is_dir($imageDirectory)) {
-                    throw new RuntimeException('The image folder could not be created.');
-                }
-                if (!is_writable($imageDirectory)) {
-                    throw new RuntimeException('The image folder is not writable by the web server.');
-                }
-                $safeBaseName = preg_replace('/[^\p{L}\p{N} _.-]/u', '', $name);
-                $safeBaseName = trim((string) preg_replace('/\s+/', ' ', $safeBaseName), " .-_");
-                if ($safeBaseName === '') {
-                    $safeBaseName = 'Accommodation-' . $id;
-                }
-                $safeBaseName = trim(mb_strcut($safeBaseName, 0, 180, 'UTF-8'), " .-_");
-                $fileName = $safeBaseName . '.' . $imageExtension;
-                $suffix = 2;
-                while (
-                    file_exists($imageDirectory . '/' . $fileName)
-                    || is_link($imageDirectory . '/' . $fileName)
-                ) {
-                    $fileName = $safeBaseName . '-' . $suffix . '.' . $imageExtension;
-                    $suffix++;
-                }
-                $uploadedImagePath = $imageDirectory . '/' . $fileName;
-                if (!move_uploaded_file($imageUpload['tmp_name'], $uploadedImagePath)) {
-                    $uploadedImagePath = null;
-                    throw new RuntimeException('The uploaded image could not be saved to the images folder.');
-                }
-                $storedImagePath = '/images/' . rawurlencode($fileName);
-                $existingImage = $pdo->prepare(
-                    'SELECT id FROM accommodation_images
-                     WHERE accommodation_id = :id
-                     ORDER BY sort_order, id LIMIT 1 FOR UPDATE'
-                );
-                $existingImage->execute(['id' => $id]);
-                $imageId = $existingImage->fetchColumn();
-                if ($imageId === false) {
-                    $saveImage = $pdo->prepare(
-                        'INSERT INTO accommodation_images
-                            (accommodation_id, image_path, alt_text, sort_order)
-                         VALUES (:id, :path, :alt, 0)'
-                    );
-                    $saveImage->execute([
-                        'id' => $id,
-                        'path' => $storedImagePath,
-                        'alt' => $name,
-                    ]);
-                } else {
-                    $saveImage = $pdo->prepare(
-                        'UPDATE accommodation_images
-                         SET image_path = :path, alt_text = :alt
-                         WHERE id = :image_id'
-                    );
-                    $saveImage->execute([
-                        'path' => $storedImagePath,
-                        'alt' => $name,
-                        'image_id' => $imageId,
-                    ]);
-                }
+                $savedImage = save_accommodation_image($pdo, $id, $name, $image);
+                $uploadedImagePath = $savedImage['filesystem_path'];
+                $changedFields[] = 'image';
             }
 
             record_manager_audit(
@@ -1466,7 +1973,7 @@ try {
                 'accommodation_updated',
                 'accommodation',
                 $id,
-                ['name' => $name, 'image_changed' => $hasImageUpload]
+                ['name' => $name, 'changed_fields' => $changedFields]
             );
             $pdo->commit();
         } catch (PDOException $error) {
@@ -1629,12 +2136,20 @@ try {
         require_role('manager', 'system_admin');
         $entries = database()->query(
             'SELECT log.action, log.entity_type, log.entity_id,
-                    log.created_at, manager.full_name AS manager_name
+                    log.details, log.created_at,
+                    manager.full_name AS manager_name,
+                    target.full_name AS target_name
              FROM manager_audit_log AS log
              LEFT JOIN users AS manager ON manager.id = log.manager_id
+             LEFT JOIN users AS target
+               ON log.entity_type = \'user\' AND target.id = log.entity_id
              ORDER BY log.created_at DESC
              LIMIT 50'
         )->fetchAll();
+        foreach ($entries as &$entry) {
+            $entry['details'] = json_decode($entry['details'] ?? 'null', true);
+        }
+        unset($entry);
         respond(200, ['entries' => $entries]);
     }
 
@@ -1652,7 +2167,7 @@ try {
     if ($method === 'GET' && $route === 'manager/security-events') {
         require_role('manager', 'system_admin');
         $events = database()->query(
-            'SELECT severity, event_type, details, occurrences,
+            'SELECT severity, event_type, ip_address, details, occurrences,
                     first_seen_at, last_seen_at
              FROM security_events
              WHERE last_seen_at >= (CURRENT_TIMESTAMP - INTERVAL 24 HOUR)
@@ -1664,6 +2179,47 @@ try {
         }
         unset($event);
         respond(200, ['events' => $events]);
+    }
+
+    if ($method === 'GET' && $route === 'manager/login-activity') {
+        require_role('manager', 'system_admin');
+        $pdo = database();
+        $logins = $pdo->query(
+            'SELECT COALESCE(user.full_name, attempt.identity_label) AS identity,
+                    attempt.ip_address, attempt.attempted_at
+             FROM login_attempts AS attempt
+             LEFT JOIN users AS user ON user.id = attempt.user_id
+             WHERE attempt.succeeded = 1
+               AND attempt.attempted_at >=
+                   (CURRENT_TIMESTAMP - INTERVAL 24 HOUR)
+             ORDER BY attempt.attempted_at DESC
+             LIMIT 50'
+        )->fetchAll();
+        $attempts = $pdo->query(
+            'SELECT attempt.identity_label AS identity,
+                    attempt.ip_address, attempt.decision, attempt.risk_score,
+                    attempt.attempted_at,
+                    CASE
+                        WHEN lockout.last_failed_at >=
+                            (CURRENT_TIMESTAMP - INTERVAL 24 HOUR)
+                        THEN lockout.failure_count
+                        ELSE 1
+                    END AS failure_count,
+                    CASE
+                        WHEN lockout.locked_until > CURRENT_TIMESTAMP
+                        THEN lockout.locked_until
+                        ELSE NULL
+                    END AS locked_until
+             FROM login_attempts AS attempt
+             LEFT JOIN login_ip_lockouts AS lockout
+               ON lockout.ip_hash = attempt.ip_hash
+             WHERE attempt.succeeded = 0
+               AND attempt.attempted_at >=
+                   (CURRENT_TIMESTAMP - INTERVAL 24 HOUR)
+             ORDER BY attempt.attempted_at DESC
+             LIMIT 50'
+        )->fetchAll();
+        respond(200, ['logins' => $logins, 'attempts' => $attempts]);
     }
 
     if ($method === 'POST' && in_array($route, ['manager/staff', 'manager/managers'], true)) {
@@ -1693,6 +2249,7 @@ try {
             || strlen($emailInput) > 190
             || !valid_text($phoneInput, 30)
             || $phone === null
+            || !valid_supported_mobile_number($phone)
         ) {
             respond(422, ['error' => 'Enter a valid name, email address, and phone number.']);
         }
@@ -1796,6 +2353,7 @@ try {
             || strlen(trim($emailInput)) > 190
             || !valid_text($phoneInput, 30)
             || $phone === null
+            || !valid_supported_mobile_number($phone)
         ) {
             respond(422, ['error' => 'Enter a valid name, email address, and phone number.']);
         }
@@ -1861,15 +2419,11 @@ try {
                 'account_updated',
                 'user',
                 $id,
-                [
-                    'before' => [
-                        'fields' => array_values(array_filter([
-                            $old['full_name'] !== $name ? 'full_name' : null,
-                            $old['email'] !== $email ? 'email' : null,
-                            $old['phone'] !== $phone ? 'phone' : null,
-                        ])),
-                    ],
-                ]
+                ['changed_fields' => array_values(array_filter([
+                    $old['full_name'] !== $name ? 'full_name' : null,
+                    $old['email'] !== $email ? 'email' : null,
+                    $old['phone'] !== $phone ? 'phone' : null,
+                ]))]
             );
             $pdo->commit();
         } catch (PDOException $error) {

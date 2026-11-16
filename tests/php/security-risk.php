@@ -38,4 +38,10 @@ expect(
     'remembered device does not suppress a shared-IP spray alert'
 );
 
+expect(login_cooldown_seconds(5) === 0, 'cooldown starts only after five failed passwords');
+expect(login_cooldown_seconds(6) === 30, 'sixth failed password starts a 30 second cooldown');
+expect(login_cooldown_seconds(7) === 60, 'next failed password doubles cooldown to 60 seconds');
+expect(login_cooldown_seconds(8) === 120, 'next failed password doubles cooldown to 120 seconds');
+expect(login_cooldown_seconds(30) === 86400, 'cooldown has a 24 hour maximum');
+
 fwrite(STDOUT, "Login risk classifier checks passed.\n");

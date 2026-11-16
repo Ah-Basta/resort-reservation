@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import Guest from "./guest/Guest";
 import GuestPhone from "./guest-phone/GuestPhone";
+import Terms from "./Terms";
 import {
   GuestRegistration,
   GuestPortal,
@@ -12,6 +13,7 @@ import {
 const routes = {
   "/guest": Guest,
   "/guest-phone": GuestPhone,
+  "/terms": Terms,
   "/guest-register": GuestRegistration,
   "/sign-in": SignInPortal,
   "/guest-login": GuestPortal,

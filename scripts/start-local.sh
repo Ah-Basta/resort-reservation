@@ -21,6 +21,8 @@ command -v npm >/dev/null 2>&1 || {
     exit 1
 }
 
+php scripts/check-local-database.php
+
 php -d upload_max_filesize=5M -d post_max_size=6M \
     -S 127.0.0.1:8000 api/router.php &
 api_pid=$!
