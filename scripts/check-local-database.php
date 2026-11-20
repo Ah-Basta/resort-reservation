@@ -83,6 +83,43 @@ if ($usersTable === false) {
     exit(1);
 }
 
+$missingSignupSchema = [];
+foreach ([
+    'guest_registration_attempts',
+    'account_identifier_blocks',
+    'email_verifications',
+] as $table) {
+    if ($pdo->query("SHOW TABLES LIKE '{$table}'")->fetchColumn() === false) {
+        $missingSignupSchema[] = "table {$table}";
+    }
+}
+foreach (['email_verified_at', 'account_status'] as $column) {
+    $definition = $pdo->query("SHOW COLUMNS FROM users LIKE '{$column}'")->fetch(PDO::FETCH_ASSOC);
+    if ($definition === false) {
+        $missingSignupSchema[] = "users.{$column}";
+    } elseif (
+        $column === 'account_status'
+        && !str_contains((string) ($definition['Type'] ?? ''), 'pending_verification')
+    ) {
+        $missingSignupSchema[] = "users.account_status pending_verification value";
+    }
+}
+if ($missingSignupSchema !== []) {
+    fwrite(
+        STDERR,
+        "The configured database is missing sign-up schema: "
+            . implode(', ', $missingSignupSchema) . ".\n"
+            . "For a new installation, run: {$setupCommand}\n"
+            . "Setup replaces the database. To keep existing data, back it up and apply only the "
+            . "relevant migration(s): manager-account-controls-migration.sql updates account_status and adds "
+            . "account_identifier_blocks; guest-registration-attempts-migration.sql adds "
+            . "guest_registration_attempts; email-verification-migration.sql adds "
+            . "users.email_verified_at and email_verifications. "
+            . "Do not apply a migration that has already been applied.\n"
+    );
+    exit(1);
+}
+
 $securityTables = ['login_ip_lockouts'];
 foreach ($securityTables as $table) {
     if ($pdo->query("SHOW TABLES LIKE '{$table}'")->fetchColumn() === false) {

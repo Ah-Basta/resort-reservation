@@ -1,6 +1,6 @@
 # Resort reservation portal
 
-Choose the setup guide for your computer: [Linux](#linux-setup) or [Windows](#windows-setup). Each guided setup creates the database, adds sample resort listings, configures the app, and creates the first system administrator.
+If you are on Windows, follow the [Windows setup](#windows-setup); you do not need to put the repository in Documents or know its full path. The [Linux setup](#linux-setup) is only for Linux computers. Each guided setup creates the database, adds sample resort listings, configures the app, and creates the first system administrator.
 
 > **Important:** Setup replaces the `resort_reservation` database. Any reservations, accounts, or other data already in that database will be permanently deleted. Use it for a new installation or when you intentionally want to start over.
 
@@ -24,11 +24,7 @@ If `node --version` shows a version lower than 18, install a current LTS version
 
 ## 2. Open the project folder in Terminal
 
-In Terminal, go to the folder containing this README. For example:
-
-```bash
-cd ~/Documents/resort-reservation
-```
+Open this repository in VS Code, then choose **Terminal → New Terminal**. The terminal opens in the project folder, wherever you cloned it; you do not need to use a Documents path. The setup and start scripts also find the project root from their own file locations, so they work when invoked by an absolute path.
 
 ## 3. Set up the database and administrator
 
@@ -82,6 +78,8 @@ The setup script saves a backup of an existing `.env` file before updating its d
 
 The Linux setup script does not delete the database unless you confirm by typing `RESET`.
 
+If the startup check reports missing sign-up tables or columns, a database created by an older version needs its corresponding migration. Back up the database first, then apply only migrations for objects that are missing; do not rerun migrations that have already been applied. For a new installation, use the guided setup instead.
+
 Existing installations should apply the login activity and cooldown migration once:
 
 ```bash
@@ -128,11 +126,7 @@ mysql --version
 
 ### 2. Open the project folder in PowerShell
 
-Open **PowerShell as Administrator** so setup can start the MySQL service. Go to the folder containing this README. For example:
-
-```powershell
-cd "$HOME\Documents\resort-reservation"
-```
+Open the cloned repository folder in VS Code. You can leave it wherever Git put it; it does not need to be under Documents. Start VS Code **as Administrator** (right-click VS Code and choose **Run as administrator**) so its PowerShell terminal can start the MySQL service. Then choose **Terminal → New Terminal**; it opens in the repository folder automatically. The PowerShell setup and start scripts resolve the repository root from their own locations.
 
 Allow scripts for this PowerShell window only, then run the guided setup:
 
