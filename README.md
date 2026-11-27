@@ -106,33 +106,18 @@ Get-Content .\database\login-security-activity-migration.sql | mysql --user=root
 
 ### 1. Install the required programs
 
-Install these programs if they are not already on your computer:
-
-- [PHP for Windows](https://windows.php.net/download/). Use PHP 8 or newer and enable the `pdo_mysql` extension in `php.ini`.
-- [MySQL Installer](https://dev.mysql.com/downloads/installer/). Install MySQL Server and remember the `root` password you set during installation.
-- [Composer](https://getcomposer.org/download/).
-- [Node.js LTS](https://nodejs.org/) version 18 or newer.
-
-During installation, add PHP, MySQL, Composer, and Node.js to `PATH` when the installer offers that option. After installing, close and reopen PowerShell.
-
-Check that the programs are available:
+Open the cloned repository in VS Code, then start VS Code **as Administrator** (right-click VS Code and choose **Run as administrator**). Choose **Terminal → New Terminal** and run this one command:
 
 ```powershell
-php -v
-node --version
-composer --version
-mysql --version
+powershell.exe -NoProfile -ExecutionPolicy Bypass -File ".\scripts\install-prerequisites.ps1"
 ```
 
-### 2. Open the project folder in PowerShell
+Use `.\scripts\...` (including the dot) while your terminal is in the cloned repository folder. Do not enter `\scripts\...` by itself. The script installs anything missing, enables PHP's `pdo_mysql` and `zip` extensions, and opens the Composer installer if needed. If MySQL Server needs configuration, complete the MySQL Configurator window and choose and remember a `root` password. When the script says prerequisites are ready, close and reopen the VS Code terminal.
 
-Open the cloned repository folder in VS Code. You can leave it wherever Git put it; it does not need to be under Documents. Start VS Code **as Administrator** (right-click VS Code and choose **Run as administrator**) so its PowerShell terminal can start the MySQL service. Then choose **Terminal → New Terminal**; it opens in the repository folder automatically. The PowerShell setup and start scripts resolve the repository root from their own locations.
-
-Allow scripts for this PowerShell window only, then run the guided setup:
+### 2. Set up the database and administrator
 
 ```powershell
-Set-ExecutionPolicy -Scope Process -ExecutionPolicy Bypass
-.\scripts\setup-local.ps1
+powershell.exe -NoProfile -ExecutionPolicy Bypass -File ".\scripts\setup-local.ps1"
 ```
 
 The script asks for the first system administrator's name, email, and phone number. It then asks you to type `RESET` before replacing the app database. MySQL will prompt for the `root` password you chose during MySQL installation; the password will not appear as you type.
@@ -141,19 +126,18 @@ The script installs the project dependencies, recreates the database and sample 
 
 ### 3. Start the website
 
-You can close the Administrator PowerShell window. Open a regular PowerShell window in the project folder and run:
+Open a regular VS Code terminal in the project folder and run:
 
 ```powershell
-Set-ExecutionPolicy -Scope Process -ExecutionPolicy Bypass
-.\scripts\start-local.ps1
+powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\scripts\start-local.ps1
 ```
 
-Before starting the website, the script checks that MySQL is reachable and the configured app database and tables exist. If the database is missing, it tells you to run `.\scripts\setup-local.ps1` to create it. Setup replaces the database, so do not run it if you need to keep existing data.
+Before starting the website, the script checks that MySQL is reachable and the configured app database and tables exist. If the database is missing, it tells you to run setup to create it. Setup replaces the database, so do not run it if you need to keep existing data.
 
 Keep the window open while you use the website. Open [http://localhost:5173](http://localhost:5173), then go to [http://localhost:5173/#/system-admin](http://localhost:5173/#/system-admin). Sign in with the email and temporary password from setup and change the password immediately.
 
 To stop the website, press **Ctrl+C** in PowerShell.
 
-To recreate the database later, run `.\scripts\setup-local.ps1` again and confirm the warning. This permanently deletes all data currently in the app database. The script saves a backup of an existing `.env` before updating its database settings.
+To recreate the database later, run `powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\scripts\setup-local.ps1` again and confirm the warning. This permanently deletes all data currently in the app database. The script saves a backup of an existing `.env` before updating its database settings.
 
 If PowerShell says the MySQL service cannot be started, make sure you opened PowerShell as Administrator and try setup again. If MySQL asks for a password and rejects it, enter the MySQL `root` password from installation, not your Windows password.

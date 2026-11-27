@@ -1,4 +1,6 @@
 $ErrorActionPreference = 'Stop'
+$env:Path = [Environment]::GetEnvironmentVariable('Path', 'Machine') + ';' +
+    [Environment]::GetEnvironmentVariable('Path', 'User')
 $root = Split-Path -Parent (Split-Path -Parent $MyInvocation.MyCommand.Path)
 Set-Location $root
 
@@ -12,10 +14,15 @@ foreach ($commandName in @('php', 'composer', 'node', 'npm', 'mysql')) {
     }
 }
 
-$phpVersion = & php -r 'exit(PHP_VERSION_ID >= 80000 && extension_loaded("pdo_mysql") ? 0 : 1);'
+$phpVersion = & php -r 'exit(PHP_VERSION_ID >= 80000 ? 0 : 1);'
 if ($LASTEXITCODE -ne 0) {
-    Stop-Setup 'PHP 8+ and the PDO MySQL extension are required. Enable pdo_mysql in php.ini.'
+    Stop-Setup 'PHP 8 or newer is required.'
 }
+
+$phpCommand = Get-Command php -ErrorAction SilentlyContinue
+. (Join-Path $PSScriptRoot 'enable-php-extension.ps1')
+Enable-PHP-Extension 'pdo_mysql' $phpCommand.Source
+Enable-PHP-Extension 'zip' $phpCommand.Source
 
 $nodeVersionText = (& node --version).Trim().TrimStart('v')
 $nodeMajorText = $nodeVersionText.Split('.')[0]
@@ -147,14 +154,14 @@ $seed
 
 Write-Host ''
 Write-Host 'Creating the database. MySQL will ask for the MySQL administrator (root) password.'
-& mysql --user=root --password "--execute=$sql"
+$sql | & mysql --user=root --password
 if ($LASTEXITCODE -ne 0) {
-    Stop-Setup 'MySQL could not create the database. Check the MySQL administrator password and try setup again.'
+    Stop-Setup 'MySQL could not create the database. Review the MySQL error above, verify the administrator password, and try setup again.'
 }
 
 Write-Host ''
 Write-Host 'Checking the app database connection...'
-& php -r 'require "api/bootstrap.php"; echo "Connected as ", database()->query("SELECT CURRENT_USER()")->fetchColumn(), PHP_EOL;'
+& php -r "require 'api/bootstrap.php'; echo 'Connected as ', database()->query('SELECT CURRENT_USER()')->fetchColumn(), PHP_EOL;"
 if ($LASTEXITCODE -ne 0) {
     Stop-Setup 'The app could not log in to the database. Run this setup again; it will generate and save matching credentials.'
 }
