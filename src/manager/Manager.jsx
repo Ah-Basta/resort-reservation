@@ -11,9 +11,18 @@ import {
   Field,
   Layout,
   Notice,
-  PageHeading,
+  Modal,
   ReservationTable,
+  useConfirmation,
 } from "../shared/UI";
+import ReservationPayments from "../shared/ReservationPayments";
+
+const formatMoney = (amount) =>
+  new Intl.NumberFormat("en-PH", {
+    style: "currency",
+    currency: "PHP",
+    maximumFractionDigits: 2,
+  }).format(Number(amount) || 0);
 
 function dashboardReservation(row) {
   const [firstName, ...lastNameParts] = row.guest_name.trim().split(/\s+/);
@@ -34,6 +43,16 @@ function dashboardReservation(row) {
       .split("_")
       .map((part) => part.charAt(0).toUpperCase() + part.slice(1))
       .join(" "),
+    totalPrice: Number(row.total_price),
+    discountPercent: Number(row.discount_percent || 0),
+    discountAmount: Number(row.discount_amount || 0),
+    paidAmount: Number(row.paid_amount || 0),
+    refundPending: Number(row.refund_pending || 0),
+    refundPaid: Number(row.refund_paid || 0),
+    refundPercent: Number(row.refund_percent || 0),
+    refundAmount: Number(row.refund_amount || 0),
+    refundReason: row.refund_reason,
+    add_ons: row.add_ons || [],
     createdAt: row.created_at.slice(0, 10),
     cancelledAt: row.cancelled_at ? row.cancelled_at.slice(0, 10) : null,
   };
@@ -43,14 +62,19 @@ export default function Manager({
   role = "Manager",
   view = "manage",
   onNavigate,
+  backLink = false,
+  accountName,
+  onSignOut,
   children,
 }) {
+  const confirmAction = useConfirmation();
   const [bookings, setBookings] = useState([]);
   const [accommodations, setAccommodations] = useState([]);
   const [categories, setCategories] = useState([]);
   const [addingAccommodation, setAddingAccommodation] = useState(false);
   const [editingAccommodationId, setEditingAccommodationId] = useState(null);
-  const [accommodationImage, setAccommodationImage] = useState(null);
+  const [accommodationImages, setAccommodationImages] = useState([]);
+  const [accommodationAddons, setAccommodationAddons] = useState([]);
   const [imageInputKey, setImageInputKey] = useState(0);
   const [inventoryNotice, setInventoryNotice] = useState("");
   const [inventoryError, setInventoryError] = useState("");
@@ -66,6 +90,10 @@ export default function Manager({
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
   const [reportDate, setReportDate] = useState(localToday);
+  const [reservationReportMode, setReservationReportMode] = useState("daily");
+  const [paymentReport, setPaymentReport] = useState(null);
+  const [paymentReportLoading, setPaymentReportLoading] = useState(false);
+  const [paymentReportError, setPaymentReportError] = useState("");
   const [status, setStatus] = useState("All");
   const [selectedReservationId, setSelectedReservationId] = useState(null);
   const [reservationForm, setReservationForm] = useState(null);
@@ -81,6 +109,34 @@ export default function Manager({
     setCategories(types);
   }
 
+  function closeAccommodationForm() {
+    setAddingAccommodation(false);
+    setEditingAccommodationId(null);
+    setAccommodationImages([]);
+    setAccommodationAddons([]);
+    setImageInputKey((key) => key + 1);
+    setInventoryError("");
+  }
+
+  function beginAddAccommodation() {
+    setAddingAccommodation(true);
+    setEditingAccommodationId(null);
+    setAccommodationImages([]);
+    setAccommodationAddons([]);
+    setImageInputKey((key) => key + 1);
+    setAccommodationForm({
+      name: "",
+      description: "",
+      type_id: "",
+      capacity: "1",
+      price: "",
+      pricing_unit: "night",
+      is_public: true,
+    });
+    setInventoryError("");
+    setInventoryNotice("");
+  }
+
   useEffect(() => {
     refreshDashboard()
       .then(() => setError(""))
@@ -88,10 +144,59 @@ export default function Manager({
       .finally(() => setLoading(false));
   }, []);
 
+  useEffect(() => {
+    if (view !== "reports") return undefined;
+    let active = true;
+    const params = new URLSearchParams();
+    if (reservationReportMode !== "all") {
+      let start = reportDate;
+      let end = reportDate;
+      if (reservationReportMode === "weekly") {
+        const selectedDate = new Date(`${reportDate}T00:00:00`);
+        start = addDays(reportDate, -((selectedDate.getDay() + 6) % 7));
+        end = addDays(start, 6);
+      } else if (reservationReportMode === "monthly") {
+        const [year, month] = reportDate.slice(0, 7).split("-").map(Number);
+        start = `${reportDate.slice(0, 7)}-01`;
+        end = `${reportDate.slice(0, 7)}-${String(new Date(year, month, 0).getDate()).padStart(2, "0")}`;
+      }
+      params.set("start", start);
+      params.set("end", end);
+    }
+
+    async function refreshPaymentReport() {
+      setPaymentReportLoading(true);
+      try {
+        const response = await apiGet(`manager/payment-report?${params}`);
+        if (active) {
+          setPaymentReport(response);
+          setPaymentReportError("");
+        }
+      } catch (problem) {
+        if (active) setPaymentReportError(problem.message);
+      } finally {
+        if (active) setPaymentReportLoading(false);
+      }
+    }
+
+    refreshPaymentReport();
+    window.addEventListener("payments-updated", refreshPaymentReport);
+    return () => {
+      active = false;
+      window.removeEventListener("payments-updated", refreshPaymentReport);
+    };
+  }, [view, reportDate, reservationReportMode]);
+
   function beginEditAccommodation(accommodation) {
     setAddingAccommodation(true);
     setEditingAccommodationId(accommodation.id);
-    setAccommodationImage(null);
+    setAccommodationImages([]);
+    setAccommodationAddons((accommodation.add_ons || []).map((addon, index) => ({
+      key: `${addon.id || addon.name}-${index}`,
+      name: addon.name,
+      description: addon.description || "",
+      price: String(addon.price),
+    })));
     setImageInputKey((key) => key + 1);
     setAccommodationForm({
       name: accommodation.name,
@@ -114,6 +219,8 @@ export default function Manager({
       arrival_time: booking.arrivalTime,
       departure: booking.departure,
       departure_time: booking.departureTime,
+      discount_percent: String(booking.discountPercent || 0),
+      refund_reason: booking.refundReason || "owner_fault",
     });
     setReservationError("");
     setReservationNotice("");
@@ -130,6 +237,7 @@ export default function Manager({
         reservationForm
       );
       await refreshDashboard();
+      window.dispatchEvent(new Event("reservation-status-updated"));
       setSelectedReservationId(null);
       setReservationForm(null);
       setReservationNotice(`Reservation ${selectedReservationId} updated.`);
@@ -156,7 +264,7 @@ export default function Manager({
       (item) => String(item.id) === accommodationForm.type_id
     );
     const visibility = accommodationForm.is_public ? "public" : "private";
-    if (!window.confirm(
+    if (!await confirmAction(
       `Add ${accommodationForm.name.trim()} as a ${category?.name || "selected"} accommodation (${visibility})?`
     )) {
       return;
@@ -171,7 +279,8 @@ export default function Manager({
     formData.set("pricing_unit", accommodationForm.pricing_unit);
     formData.set("is_public", accommodationForm.is_public ? "1" : "0");
     formData.set("confirm", "1");
-    if (accommodationImage) formData.set("image", accommodationImage);
+    formData.set("add_ons", JSON.stringify(accommodationAddons.map(({ name, description, price }) => ({ name, description, price }))));
+    accommodationImages.forEach((image) => formData.append("images[]", image));
 
     try {
       const response = await apiPostForm("manager/accommodations", formData);
@@ -185,8 +294,11 @@ export default function Manager({
         pricing_unit: "night",
         is_public: true,
       });
-      setAccommodationImage(null);
+      setAccommodationImages([]);
+      setAccommodationAddons([]);
       setImageInputKey((key) => key + 1);
+      setEditingAccommodationId(null);
+      setAddingAccommodation(false);
       await refreshDashboard();
     } catch (problem) {
       setInventoryError(problem.message);
@@ -210,7 +322,7 @@ export default function Manager({
       return;
     }
     const action = `Save changes to ${accommodationForm.name.trim()} (${category?.name || "selected category"}, ${accommodationForm.is_public ? "public" : "private"})?`;
-    if (!window.confirm(action)) return;
+    if (!await confirmAction(action)) return;
 
     const formData = new FormData();
     formData.set("name", accommodationForm.name.trim());
@@ -221,7 +333,8 @@ export default function Manager({
     formData.set("pricing_unit", accommodationForm.pricing_unit);
     formData.set("is_public", accommodationForm.is_public ? "1" : "0");
     formData.set("confirm", "1");
-    if (accommodationImage) formData.set("image", accommodationImage);
+    formData.set("add_ons", JSON.stringify(accommodationAddons.map(({ name, description, price }) => ({ name, description, price }))));
+    accommodationImages.forEach((image) => formData.append("images[]", image));
 
     try {
       const response = await apiPostForm(
@@ -230,7 +343,8 @@ export default function Manager({
       );
       setInventoryNotice(response.message);
       setEditingAccommodationId(null);
-      setAccommodationImage(null);
+      setAccommodationImages([]);
+      setAccommodationAddons([]);
       setImageInputKey((key) => key + 1);
       setAddingAccommodation(false);
       await refreshDashboard();
@@ -244,7 +358,7 @@ export default function Manager({
     const action = nextIsPublic
       ? `Make ${accommodation.name} publicly visible and bookable?`
       : `Make ${accommodation.name} private? Guests will no longer see or book it.`;
-    if (!window.confirm(action)) return;
+    if (!await confirmAction(action)) return;
 
     setInventoryError("");
     setInventoryNotice("");
@@ -261,7 +375,7 @@ export default function Manager({
   }
 
   async function removeAccommodation(accommodation) {
-    if (!window.confirm(
+    if (!await confirmAction(
       `Remove ${accommodation.name} from the public booking list? Existing reservation history will be preserved.`
     )) {
       return;
@@ -307,10 +421,23 @@ export default function Manager({
     );
   }).length;
 
+  const selectedReportDate = new Date(`${reportDate}T00:00:00`);
+  const weekStart = addDays(
+    reportDate,
+    -((selectedReportDate.getDay() + 6) % 7)
+  );
+  const weekEnd = addDays(weekStart, 7);
+  const reportMonth = reportDate.slice(0, 7);
   const reportRows = bookings.filter((booking) => {
-    const dateMatches =
-      booking.createdAt === reportDate ||
-      booking.cancelledAt === reportDate;
+    const activityDates = [booking.createdAt, booking.cancelledAt].filter(Boolean);
+    const dateMatches = reservationReportMode === "all"
+      || (reservationReportMode === "monthly"
+        ? booking.arrival.slice(0, 7) === reportMonth
+        : activityDates.some((date) =>
+          reservationReportMode === "daily"
+            ? date === reportDate
+            : date >= weekStart && date < weekEnd
+        ));
     const statusMatches =
       status === "All" || booking.status === status;
     return dateMatches && statusMatches;
@@ -324,16 +451,10 @@ export default function Manager({
       role={role}
       active={view}
       onNavigate={onNavigate}
+      backLink={backLink}
+      accountName={accountName}
+      onSignOut={onSignOut}
     >
-      <PageHeading
-        title={view === "manage" ? "Manage resort system" : "Reports"}
-        subtitle={
-          view === "manage"
-            ? "Manage accounts, sign-up blocks, and room availability."
-            : "Review manager activity and reservation reports."
-        }
-      />
-
       {children}
       {error && <Notice error>{error}</Notice>}
       {reservationNotice && <Notice>{reservationNotice}</Notice>}
@@ -342,24 +463,35 @@ export default function Manager({
 
       {!loading && !error && (
         <>
-          {view === "reports" && <section className="panel">
-            <div className="filter-grid">
-              <Field label="Report date">
-                {(id) => (
-                  <input
-                    id={id}
-                    type="date"
-                    required
-                    value={reportDate}
-                    onChange={(event) => {
-                      if (event.target.value) {
-                        setReportDate(event.target.value);
-                      }
-                    }}
-                  />
-                )}
-              </Field>
-
+          {view === "reports" && <section className="panel management-report-panel">
+            <div className="filter-grid reports-filter-grid">
+              {reservationReportMode !== "all" && (
+                <Field label={
+                  reservationReportMode === "weekly"
+                    ? "Date in week"
+                    : reservationReportMode === "monthly"
+                      ? "Date in month"
+                      : "Report date"
+                }>
+                  {(id) => (
+                    <input
+                      id={id}
+                      type={reservationReportMode === "monthly" ? "month" : "date"}
+                      required
+                      value={reservationReportMode === "monthly" ? reportMonth : reportDate}
+                      onChange={(event) => {
+                        if (event.target.value) {
+                          setReportDate(
+                            reservationReportMode === "monthly"
+                              ? `${event.target.value}-01`
+                              : event.target.value
+                          );
+                        }
+                      }}
+                    />
+                  )}
+                </Field>
+              )}
               <Field label="Status">
                 {(id) => (
                   <select
@@ -381,25 +513,30 @@ export default function Manager({
 
               <button
                 className="button"
+                type="button"
                 onClick={() =>
                   downloadCSV(
                     reportRows,
-                    `reservation-report-${reportDate}.csv`
+                    reservationReportMode === "all"
+                      ? "all-reservations.csv"
+                      : `reservation-report-${reservationReportMode}-${reportDate}.csv`
                   )
                 }
               >
-                Download daily report
+                Export {reservationReportMode} report
               </button>
             </div>
-
-            <p className="hint">
-              Reports include reservations stored in the resort database,
-              not browser demo data.
-            </p>
+            {reservationReportMode !== "monthly" && (
+              <p className="hint">
+                {reservationReportMode === "weekly"
+                  ? "Weekly view covers Monday through Sunday for the selected date."
+                  : "Reports include reservations stored in the resort database."}
+              </p>
+            )}
           </section>}
 
           {view === "reports" && (
-            <section className="section-gap">
+            <section className="section-gap management-report-panel">
               <h2>Manager overview</h2>
               <div className="metric-grid" aria-label="Manager overview">
                 {[
@@ -420,49 +557,109 @@ export default function Manager({
             </section>
           )}
 
+          {view === "reports" && (
+            <section className="panel section-gap payment-report-panel">
+              <div className="reservation-report-summary">
+                <h2>Payment and refund activity</h2>
+                <button
+                  className="button secondary small"
+                  type="button"
+                  disabled={!paymentReport?.payments?.length}
+                  onClick={() => downloadCSV(
+                    paymentReport?.payments || [],
+                    `payment-activity-${reservationReportMode}-${reportDate}.csv`
+                  )}
+                >
+                  Export report
+                </button>
+              </div>
+              <p className="hint">
+                {reservationReportMode === "all"
+                  ? "Payment receipts and booking refund adjustments, grouped by their recorded dates."
+                  : `Payment receipts and booking refund adjustments recorded during the selected ${reservationReportMode} period.`}
+              </p>
+              {paymentReportError && <Notice error>{paymentReportError}</Notice>}
+              {paymentReportLoading ? (
+                <p>Loading payment report…</p>
+              ) : paymentReport && (
+                <>
+                  <div className="metric-grid payment-report-totals">
+                    {[
+                      [formatMoney(paymentReport.received_total), "Received"],
+                      [formatMoney(paymentReport.net_total), "Earnings"],
+                      [formatMoney(paymentReport.refunded_total), "Refunded"],
+                    ].map(([value, label]) => (
+                      <div className="payment-report-metric" key={label}>
+                        <strong>{value}</strong>
+                        <span>{label}</span>
+                      </div>
+                    ))}
+                  </div>
+                  <div className="table-scroll section-gap report-table-scroll">
+                    <table>
+                      <caption className="sr-only">Payment receipts and booking refund adjustments</caption>
+                      <thead>
+                        <tr>
+                          <th scope="col">Date</th>
+                          <th scope="col">Reference</th>
+                          <th scope="col">Guest</th>
+                          <th scope="col">Room or spot</th>
+                          <th scope="col">Type</th>
+                          <th scope="col">Method</th>
+                          <th scope="col">Amount</th>
+                        </tr>
+                      </thead>
+                      <tbody>
+                        {paymentReport.payments.map((payment) => (
+                          <tr key={payment.id}>
+                            <td>{payment.verified_at?.slice(0, 16) || "—"}</td>
+                            <td>{payment.reference_code}</td>
+                            <td>{payment.guest_name}</td>
+                            <td>{payment.accommodation_name}</td>
+                            <td>{payment.payment_type.replaceAll("_", " ")}</td>
+                            <td>{payment.method || "—"}</td>
+                            <td>{formatMoney(payment.amount)}</td>
+                          </tr>
+                        ))}
+                        {paymentReport.payments.length === 0 && (
+                          <tr><td colSpan="7" className="empty">No payment or refund activity in this period.</td></tr>
+                        )}
+                      </tbody>
+                    </table>
+                  </div>
+                </>
+              )}
+            </section>
+          )}
+
           {view === "manage" && (
-            <section className="panel section-gap">
+            <section className="panel">
                 <div className="section-title">
                   <div>
                     <h2>Room & spot availability</h2>
-                    <p>Add listings, control public visibility, or remove an accommodation.</p>
                   </div>
                   <button
                     className="button small"
                     type="button"
-                    onClick={() => {
-                      setAddingAccommodation((show) => !show);
-                      setEditingAccommodationId(null);
-                      setAccommodationImage(null);
-                      setImageInputKey((key) => key + 1);
-                      setAccommodationForm({
-                        name: "",
-                        description: "",
-                        type_id: "",
-                        capacity: "1",
-                        price: "",
-                        pricing_unit: "night",
-                        is_public: true,
-                      });
-                      setInventoryError("");
-                      setInventoryNotice("");
-                    }}
+                    onClick={addingAccommodation ? closeAccommodationForm : beginAddAccommodation}
                   >
                     {addingAccommodation ? "Cancel" : "Add room or spot"}
                   </button>
                 </div>
-                {inventoryError && <Notice error>{inventoryError}</Notice>}
-                {inventoryNotice && <Notice>{inventoryNotice}</Notice>}
+                {!addingAccommodation && inventoryError && <Notice error>{inventoryError}</Notice>}
+                {!addingAccommodation && inventoryNotice && <Notice>{inventoryNotice}</Notice>}
                 {addingAccommodation && (
-                  <form
-                    className="stack accommodation-form"
-                    onSubmit={editingAccommodationId ? saveAccommodation : addAccommodation}
+                  <Modal
+                    title={editingAccommodationId ? "Edit accommodation" : "Add room or spot"}
+                    className="accommodation-dialog"
+                    onClose={closeAccommodationForm}
+                    closeOnBackdrop={false}
                   >
-                    <h3>
-                      {editingAccommodationId
-                        ? "Edit accommodation"
-                        : "Add room or spot"}
-                    </h3>
+                    {inventoryError && <Notice error>{inventoryError}</Notice>}
+                    <form
+                      className="stack accommodation-form"
+                      onSubmit={editingAccommodationId ? saveAccommodation : addAccommodation}
+                    >
                     <Field label="Name">
                       {(id) => (
                         <input
@@ -590,49 +787,181 @@ export default function Manager({
                           </select>
                         )}
                       </Field>
-                      <Field label="Accommodation image (JPEG, PNG, or WebP; max 5 MB)">
+                      <div className="addon-editor">
+                        <div className="addon-editor-heading">
+                          <div>
+                            <h3>Optional add-ons</h3>
+                            <p>Set per-item prices guests can choose when booking this area.</p>
+                          </div>
+                          <button
+                            className="button secondary small"
+                            type="button"
+                            disabled={accommodationAddons.length >= 20}
+                            onClick={() =>
+                              setAccommodationAddons((current) => [
+                                ...current,
+                                {
+                                  key: `new-${Date.now()}-${current.length}`,
+                                  name: "",
+                                  description: "",
+                                  price: "",
+                                },
+                              ])
+                            }
+                          >
+                            {accommodationAddons.length >= 20 ? "Limit reached" : "Add item"}
+                          </button>
+                        </div>
+                        {accommodationAddons.map((addon, index) => (
+                          <div className="addon-editor-row" key={addon.key}>
+                            <Field label="Item name">
+                              {(id) => (
+                                <input
+                                  id={id}
+                                  maxLength="120"
+                                  placeholder="Extra pillow"
+                                  required
+                                  value={addon.name}
+                                  onChange={(event) =>
+                                    setAccommodationAddons((current) =>
+                                      current.map((item, itemIndex) =>
+                                        itemIndex === index
+                                          ? { ...item, name: event.target.value }
+                                          : item
+                                      )
+                                    )
+                                  }
+                                />
+                              )}
+                            </Field>
+                            <Field label="Description (optional)">
+                              {(id) => (
+                                <input
+                                  id={id}
+                                  maxLength="300"
+                                  placeholder="Per stay"
+                                  value={addon.description}
+                                  onChange={(event) =>
+                                    setAccommodationAddons((current) =>
+                                      current.map((item, itemIndex) =>
+                                        itemIndex === index
+                                          ? { ...item, description: event.target.value }
+                                          : item
+                                      )
+                                    )
+                                  }
+                                />
+                              )}
+                            </Field>
+                            <Field label="Price per item">
+                              {(id) => (
+                                <input
+                                  id={id}
+                                  type="number"
+                                  min="0"
+                                  max="99999999.99"
+                                  step="0.01"
+                                  required
+                                  value={addon.price}
+                                  onChange={(event) =>
+                                    setAccommodationAddons((current) =>
+                                      current.map((item, itemIndex) =>
+                                        itemIndex === index
+                                          ? { ...item, price: event.target.value }
+                                          : item
+                                      )
+                                    )
+                                  }
+                                />
+                              )}
+                            </Field>
+                            <button
+                              className="button secondary small addon-remove"
+                              type="button"
+                              aria-label={`Remove ${addon.name || "add-on"}`}
+                              onClick={() =>
+                                setAccommodationAddons((current) =>
+                                  current.filter((_, itemIndex) => itemIndex !== index)
+                                )
+                              }
+                            >
+                              Remove
+                            </button>
+                          </div>
+                        ))}
+                      </div>
+                      <Field label="Accommodation photos (up to 10 JPEG, PNG, or WebP images; max 5 MB each)">
                         {(id) => (
                           <input
                             key={imageInputKey}
                             id={id}
                             type="file"
+                            multiple
                             accept="image/jpeg,image/png,image/webp"
                             onChange={(event) => {
-                              const file = event.target.files?.[0] || null;
-                              if (
-                                file &&
-                                (!["image/jpeg", "image/png", "image/webp"].includes(file.type) ||
-                                  file.size > 5 * 1024 * 1024)
-                              ) {
+                              const files = Array.from(event.target.files || []);
+                              if (files.length > 10 || files.some((file) =>
+                                !["image/jpeg", "image/png", "image/webp"].includes(file.type) ||
+                                file.size > 5 * 1024 * 1024
+                              )) {
                                 setInventoryError(
-                                  "Choose a JPEG, PNG, or WebP image under 5 MB."
+                                  "Choose up to 10 JPEG, PNG, or WebP images under 5 MB each."
                                 );
                                 event.target.value = "";
-                                setAccommodationImage(null);
+                                setAccommodationImages([]);
                                 return;
                               }
                               setInventoryError("");
-                              setAccommodationImage(file);
+                              setAccommodationImages(files);
                             }}
                           />
                         )}
                       </Field>
-                      {editingAccommodationId && (
+                      {accommodationImages.length > 0 && (
                         <div className="accommodation-image-preview">
-                          <span>Current image</span>
-                          {accommodations.find(
-                            (item) => item.id === editingAccommodationId
-                          )?.image ? (
-                            <img
-                              src={accommodations.find(
-                                (item) => item.id === editingAccommodationId
-                              ).image}
-                              alt={`Current image for ${accommodationForm.name}`}
-                            />
-                          ) : (
-                            <span>No image uploaded</span>
-                          )}
+                          <span>{accommodationImages.length} new photo{accommodationImages.length === 1 ? "" : "s"} selected</span>
+                          <ul>
+                            {accommodationImages.map((image) => (
+                              <li key={`${image.name}-${image.lastModified}`}>
+                                {image.name}
+                              </li>
+                            ))}
+                          </ul>
                         </div>
+                      )}
+                      {editingAccommodationId && (
+                        (() => {
+                          const existingImages = accommodations.find(
+                            (item) => item.id === editingAccommodationId
+                          )?.images;
+                          const images = existingImages?.length
+                            ? existingImages
+                            : accommodations.find(
+                              (item) => item.id === editingAccommodationId
+                            )?.image
+                              ? [accommodations.find(
+                                (item) => item.id === editingAccommodationId
+                              ).image]
+                              : [];
+                          return (
+                            <div className="accommodation-image-preview">
+                              <span>Current photos ({images.length})</span>
+                              {images.length > 0 ? (
+                                <div className="accommodation-image-list">
+                                  {images.map((image, index) => (
+                                    <img
+                                      key={image}
+                                      src={image}
+                                      alt={`${accommodationForm.name} photo ${index + 1}`}
+                                    />
+                                  ))}
+                                </div>
+                              ) : (
+                                <span>No photos uploaded</span>
+                              )}
+                            </div>
+                          );
+                        })()
                       )}
                     </div>
                     <div className="inline-form">
@@ -644,18 +973,13 @@ export default function Manager({
                       <button
                         className="button secondary"
                         type="button"
-                        onClick={() => {
-                          setAddingAccommodation(false);
-                          setEditingAccommodationId(null);
-                          setAccommodationImage(null);
-                          setImageInputKey((key) => key + 1);
-                          setInventoryError("");
-                        }}
+                        onClick={closeAccommodationForm}
                       >
                         Cancel
                       </button>
                     </div>
-                  </form>
+                    </form>
+                  </Modal>
                 )}
                 <div className="availability-overview">
                   {accommodations.map((accommodation) => {
@@ -736,13 +1060,42 @@ export default function Manager({
           )}
 
           {view === "reports" && <section className="panel section-gap">
-            <div className="section-title">
-              <h2>Daily reservation report</h2>
-              <span className="hint">
-                {reportRows.length} matching reservations
-              </span>
+            <div className="reservation-report-heading">
+              <div className="report-mode-switch" role="group" aria-label="Reservation report period">
+                {[
+                  ["daily", "Daily"],
+                  ["weekly", "Weekly"],
+                  ["monthly", "Monthly"],
+                  ["all", "All"],
+                ].map(([mode, label]) => (
+                  <button
+                    className={`report-mode-button${reservationReportMode === mode ? " active" : ""}`}
+                    type="button"
+                    key={mode}
+                    aria-pressed={reservationReportMode === mode}
+                    onClick={() => setReservationReportMode(mode)}
+                  >
+                    {label}
+                  </button>
+                ))}
+              </div>
+              <div className="reservation-report-summary">
+                <h2>{
+                  reservationReportMode === "daily"
+                    ? "Daily reservation report"
+                    : reservationReportMode === "weekly"
+                      ? "Weekly reservation report"
+                      : reservationReportMode === "monthly"
+                        ? "Monthly reservation report"
+                        : "All reservations"
+                }</h2>
+                <span className="hint">
+                  {reportRows.length} matching reservations
+                </span>
+              </div>
             </div>
             <ReservationTable
+              className="report-table-scroll"
               bookings={reportRows}
               onSelect={(id) => {
                 const booking = bookings.find((item) => item.id === id);
@@ -751,50 +1104,30 @@ export default function Manager({
             />
           </section>}
 
-          {view === "reports" && (
-            <section className="panel section-gap">
-              <div className="section-title">
-                <h2>All reservations</h2>
-                <button
-                  className="button secondary small"
-                  onClick={() =>
-                    downloadCSV(bookings, "all-reservations.csv")
-                  }
-                >
-                  Export all
-                </button>
-              </div>
-              <ReservationTable
-                bookings={bookings}
-                onSelect={(id) => {
-                  const booking = bookings.find((item) => item.id === id);
-                  if (booking) beginEditReservation(booking);
-                }}
-              />
-            </section>
-          )}
-
           {reservationForm && (
-            <section className="panel section-gap">
-              <div className="section-title">
-                <h2>Update reservation {selectedReservationId}</h2>
-                <button
-                  className="button secondary small"
-                  type="button"
-                  onClick={() => {
-                    setSelectedReservationId(null);
-                    setReservationForm(null);
-                  }}
-                >
-                  Close
-                </button>
-              </div>
+            <Modal
+              title={`Update reservation ${selectedReservationId}`}
+              className="reservation-edit-dialog"
+              onClose={() => {
+                setSelectedReservationId(null);
+                setReservationForm(null);
+              }}
+            >
               {selectedReservation && (
                 <div className="section-gap">
                   <p><strong>Guest:</strong> {selectedReservation.firstName} {selectedReservation.lastName}</p>
                   <p><strong>Email:</strong> {selectedReservation.guestEmail}</p>
                   <p><strong>Phone:</strong> {selectedReservation.guestPhone}</p>
                   <p><strong>Accommodation:</strong> {selectedReservation.roomName}</p>
+                  <p><strong>Total:</strong> {formatMoney(selectedReservation.totalPrice)}</p>
+                  {selectedReservation.add_ons.length > 0 && (
+                    <p>
+                      <strong>Add-ons:</strong>{" "}
+                      {selectedReservation.add_ons.map((addon) =>
+                        `${addon.name} x${addon.quantity} (${formatMoney(addon.line_total)})`
+                      ).join(", ")}
+                    </p>
+                  )}
                 </div>
               )}
               <form className="form-grid" onSubmit={saveReservation}>
@@ -814,6 +1147,47 @@ export default function Manager({
                     </select>
                   )}
                 </Field>
+                {reservationForm.status === "confirmed" && (
+                  <>
+                    <Field label="Discount percentage">
+                      {(id) => (
+                        <input
+                          id={id}
+                          type="number"
+                          min="0"
+                          max="100"
+                          step="0.01"
+                          value={reservationForm.discount_percent}
+                          onChange={(event) => setReservationForm((form) => ({
+                            ...form,
+                            discount_percent: event.target.value,
+                          }))}
+                        />
+                      )}
+                    </Field>
+                    <p className="hint">Any verified amount above the discounted total is simulated as refunded to the guest account.</p>
+                  </>
+                )}
+                {reservationForm.status === "cancelled" && (
+                  <>
+                    <Field label="Cancellation reason and refund policy">
+                      {(id) => (
+                        <select
+                          id={id}
+                          value={reservationForm.refund_reason}
+                          onChange={(event) => setReservationForm((form) => ({
+                            ...form,
+                            refund_reason: event.target.value,
+                          }))}
+                        >
+                          <option value="owner_fault">Resort cancellation (100% refund)</option>
+                          <option value="guest_request">Guest request (85% refund, 15% fee)</option>
+                        </select>
+                      )}
+                    </Field>
+                    <p className="hint">Prototype refunds are simulated from verified receipts. Guest-request cancellations retain a 15% inconvenience fee.</p>
+                  </>
+                )}
                 <Field label="Arrival date">
                   {(id) => (
                     <input
@@ -878,7 +1252,19 @@ export default function Manager({
                   </button>
                 </div>
               </form>
-            </section>
+              {selectedReservation && (
+                <ReservationPayments
+                  reservation={{ ...selectedReservation, status: reservationForm.status }}
+                  onUpdated={(nextStatus) => {
+                    if (nextStatus) {
+                      setReservationForm((form) => form && ({ ...form, status: nextStatus }));
+                    }
+                    refreshDashboard();
+                    window.dispatchEvent(new Event("payments-updated"));
+                  }}
+                />
+              )}
+            </Modal>
           )}
         </>
       )}

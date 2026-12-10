@@ -9,6 +9,7 @@ import {
   ManagerWorkspace,
   StaffWorkspace,
 } from "./auth/Access";
+import { ConfirmationProvider } from "./shared/UI";
 
 const routes = {
   "/guest": Guest,
@@ -45,5 +46,9 @@ export default function App() {
 
   const Page = routes[path] || Guest;
 
-  return <Page key={path} />;
+  return (
+    <ConfirmationProvider>
+      <Page key={path} />
+    </ConfirmationProvider>
+  );
 }

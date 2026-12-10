@@ -1,8 +1,11 @@
-import { PageHeading } from "./shared/UI";
+import { PageHeading, ThemeControl } from "./shared/UI";
 
 export default function Terms() {
   return (
     <main className="portal-frame">
+      <div className="portal-account-actions">
+        <ThemeControl />
+      </div>
       <a className="portal-back button secondary" href="#/guest">
         Back to accommodation
       </a>

@@ -14,6 +14,12 @@ $setupCommand = PHP_OS_FAMILY === 'Windows'
 $migrationCommand = PHP_OS_FAMILY === 'Windows'
     ? 'Get-Content .\\database\\login-security-activity-migration.sql | mysql --user=root --password'
     : 'sudo mysql --protocol=socket < database/login-security-activity-migration.sql';
+$addonMigrationCommand = PHP_OS_FAMILY === 'Windows'
+    ? 'Get-Content .\\database\\accommodation-addons-migration.sql | mysql --user=root --password'
+    : 'sudo mysql --protocol=socket < database/accommodation-addons-migration.sql';
+$teamMessageMigrationCommand = PHP_OS_FAMILY === 'Windows'
+    ? 'Get-Content .\\database\\team-messages-migration.sql | mysql --user=root --password'
+    : 'sudo mysql --protocol=socket < database/team-messages-migration.sql';
 
 foreach (['RESORT_DB_DSN', 'RESORT_DB_USER', 'RESORT_DB_PASSWORD', 'RESORT_APP_KEY'] as $key) {
     $value = getenv($key);
@@ -130,6 +136,46 @@ foreach ($securityTables as $table) {
         );
         exit(1);
     }
+}
+
+foreach (['accommodation_addons', 'reservation_addons'] as $table) {
+    if ($pdo->query("SHOW TABLES LIKE '{$table}'")->fetchColumn() === false) {
+        fwrite(
+            STDERR,
+            "The database needs the accommodation add-ons migration. "
+                . "Apply it once with: {$addonMigrationCommand}\n"
+        );
+        exit(1);
+    }
+}
+
+foreach ([
+    'discount_percent',
+    'discount_amount',
+    'refund_percent',
+    'refund_amount',
+    'refund_reason',
+] as $column) {
+    if ($pdo->query("SHOW COLUMNS FROM reservations LIKE '{$column}'")->fetchColumn() === false) {
+        $adjustmentMigrationCommand = PHP_OS_FAMILY === 'Windows'
+            ? 'Get-Content .\\database\\reservation-adjustments-migration.sql | mysql --user=root --password'
+            : 'sudo mysql --protocol=socket < database/reservation-adjustments-migration.sql';
+        fwrite(
+            STDERR,
+            "The database needs reservation discount and refund-calculation columns. "
+                . "Apply the migration with: {$adjustmentMigrationCommand}\\n"
+        );
+        exit(1);
+    }
+}
+
+if ($pdo->query("SHOW TABLES LIKE 'team_messages'")->fetchColumn() === false) {
+    fwrite(
+        STDERR,
+        "The database needs the internal team-message migration. "
+            . "Apply it once with: {$teamMessageMigrationCommand}\n"
+    );
+    exit(1);
 }
 
 foreach ([

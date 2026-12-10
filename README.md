@@ -86,6 +86,12 @@ Existing installations should apply the login activity and cooldown migration on
 sudo mysql --protocol=socket < database/login-security-activity-migration.sql
 ```
 
+Existing installations should also create the internal team-message table once:
+
+```bash
+sudo mysql --protocol=socket < database/team-messages-migration.sql
+```
+
 Fresh installations already include these tables and columns. Manager reports show successful logins, failed attempts, source IP addresses, and recorded manager-change details. After six incorrect passwords from an IP address, sign-in from that IP is paused for 30 seconds; each additional incorrect password after a cooldown doubles the next pause up to 24 hours. The counter resets after 24 hours without a failed password from that IP. This is stored in the local database and does not require a third-party service.
 
 Guest reservations start as **Pending** and are not treated as booked inventory until staff, a manager, or a system administrator confirms them. Those roles can review guest contact details, change dates and times, confirm, or cancel reservations. Confirming checks for overlapping confirmed bookings; the public availability list then marks those dates unavailable. Reservation changes are recorded in reservation history.
@@ -100,6 +106,32 @@ On Windows, apply the migration to an existing installation from PowerShell in t
 
 ```powershell
 Get-Content .\database\login-security-activity-migration.sql | mysql --user=root --password
+```
+
+Create the team-message table on an existing Windows installation with:
+
+```powershell
+Get-Content .\database\team-messages-migration.sql | mysql --user=root --password
+```
+
+Accommodation add-ons are stored per area and copied into reservations with their selected quantities and prices. The app account needs `DELETE` permission on `accommodation_addons` to replace the add-on list when editing a room. Fresh installations grant this permission automatically. For existing installations, rerun the idempotent add-ons migration below with an administrator database account to grant it.
+
+On Linux:
+
+```bash
+sudo mysql --protocol=socket < database/accommodation-addons-migration.sql
+```
+
+On Windows, run from PowerShell in the project folder:
+
+```powershell
+Get-Content .\database\accommodation-addons-migration.sql | mysql --user=root --password
+```
+
+Reservation discounts, refund calculations, and refund ledger entries are included in fresh installations. Existing installations must apply the adjustments migration once:
+
+```bash
+sudo mysql --protocol=socket < database/reservation-adjustments-migration.sql
 ```
 
 ## Windows setup

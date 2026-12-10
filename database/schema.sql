@@ -27,6 +27,22 @@ CREATE TABLE users (
     INDEX idx_users_role_status (role, account_status)
 ) ENGINE=InnoDB;
 
+CREATE TABLE team_messages (
+    id BIGINT UNSIGNED AUTO_INCREMENT PRIMARY KEY,
+    sender_id BIGINT UNSIGNED NOT NULL,
+    recipient_id BIGINT UNSIGNED NOT NULL,
+    body VARCHAR(2000) NOT NULL,
+    created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    read_at DATETIME NULL,
+    CONSTRAINT fk_team_messages_sender FOREIGN KEY (sender_id)
+        REFERENCES users(id) ON DELETE CASCADE,
+    CONSTRAINT fk_team_messages_recipient FOREIGN KEY (recipient_id)
+        REFERENCES users(id) ON DELETE CASCADE,
+    CONSTRAINT chk_team_messages_not_self CHECK (sender_id <> recipient_id),
+    INDEX idx_team_messages_inbox (recipient_id, read_at, created_at),
+    INDEX idx_team_messages_thread (sender_id, recipient_id, created_at)
+) ENGINE=InnoDB;
+
 CREATE TABLE account_identifier_blocks (
     id BIGINT UNSIGNED AUTO_INCREMENT PRIMARY KEY,
     identifier_type ENUM('email', 'phone') NOT NULL,
@@ -181,6 +197,23 @@ CREATE TABLE accommodation_images (
     INDEX idx_accommodation_images_order (accommodation_id, sort_order)
 ) ENGINE=InnoDB;
 
+CREATE TABLE accommodation_addons (
+    id BIGINT UNSIGNED AUTO_INCREMENT PRIMARY KEY,
+    accommodation_id BIGINT UNSIGNED NOT NULL,
+    name VARCHAR(120) NOT NULL,
+    description VARCHAR(300) NULL,
+    price DECIMAL(10,2) NOT NULL,
+    created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    updated_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP
+        ON UPDATE CURRENT_TIMESTAMP,
+    CONSTRAINT uq_accommodation_addon_name UNIQUE (accommodation_id, name),
+    CONSTRAINT fk_accommodation_addons_accommodation
+        FOREIGN KEY (accommodation_id)
+        REFERENCES accommodations(id) ON DELETE CASCADE,
+    CONSTRAINT chk_accommodation_addons_price CHECK (price >= 0),
+    INDEX idx_accommodation_addons_area (accommodation_id)
+) ENGINE=InnoDB;
+
 CREATE TABLE reservations (
     id BIGINT UNSIGNED AUTO_INCREMENT PRIMARY KEY,
     reference_code VARCHAR(32) NOT NULL,
@@ -192,7 +225,12 @@ CREATE TABLE reservations (
     unit_price DECIMAL(10,2) NOT NULL,
     pricing_unit ENUM('hour', 'day', 'night') NOT NULL,
     total_price DECIMAL(10,2) NOT NULL,
+    discount_percent DECIMAL(5,2) NOT NULL DEFAULT 0,
+    discount_amount DECIMAL(10,2) NOT NULL DEFAULT 0,
     cancellation_fee DECIMAL(10,2) NOT NULL DEFAULT 0,
+    refund_percent DECIMAL(5,2) NOT NULL DEFAULT 0,
+    refund_amount DECIMAL(10,2) NOT NULL DEFAULT 0,
+    refund_reason VARCHAR(24) NULL,
     cancellation_policy_snapshot TEXT NULL,
     status ENUM('pending', 'confirmed', 'cancelled', 'completed', 'no_show')
         NOT NULL DEFAULT 'pending',
@@ -215,11 +253,32 @@ CREATE TABLE reservations (
     INDEX idx_reservations_guest_created (guest_id, created_at)
 ) ENGINE=InnoDB;
 
+CREATE TABLE reservation_addons (
+    id BIGINT UNSIGNED AUTO_INCREMENT PRIMARY KEY,
+    reservation_id BIGINT UNSIGNED NOT NULL,
+    accommodation_addon_id BIGINT UNSIGNED NULL,
+    addon_name VARCHAR(120) NOT NULL,
+    unit_price DECIMAL(10,2) NOT NULL,
+    quantity SMALLINT UNSIGNED NOT NULL,
+    line_total DECIMAL(10,2) NOT NULL,
+    created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    CONSTRAINT fk_reservation_addons_reservation
+        FOREIGN KEY (reservation_id)
+        REFERENCES reservations(id) ON DELETE CASCADE,
+    CONSTRAINT fk_reservation_addons_catalog
+        FOREIGN KEY (accommodation_addon_id)
+        REFERENCES accommodation_addons(id) ON DELETE SET NULL,
+    CONSTRAINT chk_reservation_addons_prices
+        CHECK (unit_price >= 0 AND line_total >= 0),
+    CONSTRAINT chk_reservation_addons_quantity CHECK (quantity > 0),
+    INDEX idx_reservation_addons_reservation (reservation_id)
+) ENGINE=InnoDB;
+
 CREATE TABLE payments (
     id BIGINT UNSIGNED AUTO_INCREMENT PRIMARY KEY,
     reservation_id BIGINT UNSIGNED NOT NULL,
     amount DECIMAL(10,2) NOT NULL,
-    payment_type ENUM('deposit', 'balance', 'full_payment') NOT NULL,
+    payment_type ENUM('deposit', 'balance', 'full_payment', 'refund') NOT NULL,
     method VARCHAR(50) NULL,
     status ENUM('pending', 'under_review', 'verified', 'rejected', 'refunded')
         NOT NULL DEFAULT 'pending',

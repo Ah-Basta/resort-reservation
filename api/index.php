@@ -89,6 +89,40 @@ function validate_accommodation_image_upload(mixed $imageUpload): ?array
     ];
 }
 
+function validate_accommodation_image_uploads(mixed $imageUploads): array
+{
+    if ($imageUploads === null) {
+        return [];
+    }
+    if (!is_array($imageUploads)) {
+        respond(422, ['error' => 'The uploaded images were not received correctly.']);
+    }
+
+    if (is_array($imageUploads['name'] ?? null)) {
+        $count = count($imageUploads['name']);
+        if ($count > 10) {
+            respond(422, ['error' => 'Upload no more than 10 images at a time.']);
+        }
+        $validatedImages = [];
+        for ($index = 0; $index < $count; $index++) {
+            $validated = validate_accommodation_image_upload([
+                'name' => $imageUploads['name'][$index] ?? null,
+                'type' => $imageUploads['type'][$index] ?? null,
+                'tmp_name' => $imageUploads['tmp_name'][$index] ?? null,
+                'error' => $imageUploads['error'][$index] ?? UPLOAD_ERR_NO_FILE,
+                'size' => $imageUploads['size'][$index] ?? null,
+            ]);
+            if ($validated !== null) {
+                $validatedImages[] = $validated;
+            }
+        }
+        return $validatedImages;
+    }
+
+    $validated = validate_accommodation_image_upload($imageUploads);
+    return $validated === null ? [] : [$validated];
+}
+
 function save_accommodation_image(
     PDO $pdo,
     int $accommodationId,
@@ -126,36 +160,23 @@ function save_accommodation_image(
 
     $imagePath = '/images/' . rawurlencode($fileName);
     try {
-        $existingImage = $pdo->prepare(
-            'SELECT id FROM accommodation_images
-             WHERE accommodation_id = :id
-             ORDER BY sort_order, id LIMIT 1 FOR UPDATE'
-        );
-        $existingImage->execute(['id' => $accommodationId]);
-        $imageId = $existingImage->fetchColumn();
-        if ($imageId === false) {
+            $nextSortOrder = $pdo->prepare(
+                'SELECT COALESCE(MAX(sort_order), -1) + 1
+                 FROM accommodation_images
+                 WHERE accommodation_id = :id'
+            );
+            $nextSortOrder->execute(['id' => $accommodationId]);
             $saveImage = $pdo->prepare(
                 'INSERT INTO accommodation_images
                     (accommodation_id, image_path, alt_text, sort_order)
-                 VALUES (:id, :path, :alt, 0)'
+                 VALUES (:id, :path, :alt, :sort_order)'
             );
             $saveImage->execute([
                 'id' => $accommodationId,
                 'path' => $imagePath,
                 'alt' => $name,
+                'sort_order' => (int) $nextSortOrder->fetchColumn(),
             ]);
-        } else {
-            $saveImage = $pdo->prepare(
-                'UPDATE accommodation_images
-                 SET image_path = :path, alt_text = :alt
-                 WHERE id = :image_id'
-            );
-            $saveImage->execute([
-                'path' => $imagePath,
-                'alt' => $name,
-                'image_id' => $imageId,
-            ]);
-        }
     } catch (Throwable $error) {
         if (is_file($filesystemPath) && !unlink($filesystemPath)) {
             throw new RuntimeException('The failed accommodation image could not be removed.', 0, $error);
@@ -164,6 +185,230 @@ function save_accommodation_image(
     }
 
     return ['filesystem_path' => $filesystemPath, 'image_path' => $imagePath];
+}
+
+function attach_accommodation_images(PDO $pdo, array $accommodations): array
+{
+    if ($accommodations === []) {
+        return $accommodations;
+    }
+
+    $ids = array_map(
+        static fn (array $accommodation): int => (int) $accommodation['id'],
+        $accommodations
+    );
+    $placeholders = implode(', ', array_fill(0, count($ids), '?'));
+    $imageQuery = $pdo->prepare(
+        'SELECT accommodation_id, image_path
+         FROM accommodation_images
+         WHERE accommodation_id IN (' . $placeholders . ')
+         ORDER BY accommodation_id, sort_order, id'
+    );
+    $imageQuery->execute($ids);
+    $imagesByAccommodation = [];
+    foreach ($imageQuery->fetchAll() as $image) {
+        $imagesByAccommodation[(int) $image['accommodation_id']][] = $image['image_path'];
+    }
+
+    foreach ($accommodations as &$accommodation) {
+        $accommodation['images'] = $imagesByAccommodation[(int) $accommodation['id']] ?? [];
+        if ($accommodation['images'] !== []) {
+            $accommodation['image'] = $accommodation['images'][0];
+        }
+    }
+    unset($accommodation);
+
+    return $accommodations;
+}
+
+function validate_accommodation_addons(mixed $rawAddons): array
+{
+    if (!is_string($rawAddons)) {
+        respond(422, ['error' => 'The add-on list is invalid.']);
+    }
+    try {
+        $addons = json_decode($rawAddons, true, 512, JSON_THROW_ON_ERROR);
+    } catch (JsonException) {
+        respond(422, ['error' => 'The add-on list is invalid.']);
+    }
+    if (!is_array($addons) || count($addons) > 20) {
+        respond(422, ['error' => 'Configure no more than 20 add-ons per area.']);
+    }
+
+    $cleanAddons = [];
+    $names = [];
+    foreach ($addons as $addon) {
+        if (!is_array($addon)) {
+            respond(422, ['error' => 'Enter a name and a valid non-negative price for each add-on.']);
+        }
+        $name = $addon['name'] ?? null;
+        $description = $addon['description'] ?? '';
+        $price = $addon['price'] ?? null;
+        if (
+            !valid_text($name, 120)
+            || !is_string($description)
+            || mb_strlen(trim($description)) > 300
+            || !is_numeric($price)
+            || !is_finite((float) $price)
+            || (float) $price < 0
+            || (float) $price > 99999999.99
+        ) {
+            respond(422, ['error' => 'Enter a name and a valid non-negative price for each add-on.']);
+        }
+        $name = trim($name);
+        $nameKey = mb_strtolower($name);
+        if (isset($names[$nameKey])) {
+            respond(422, ['error' => 'Add-on names must be unique within an area.']);
+        }
+        $names[$nameKey] = true;
+        $cleanAddons[] = [
+            'name' => $name,
+            'description' => trim($description) === '' ? null : trim($description),
+            'price' => number_format((float) $price, 2, '.', ''),
+        ];
+    }
+
+    return $cleanAddons;
+}
+
+function replace_accommodation_addons(
+    PDO $pdo,
+    int $accommodationId,
+    array $addons,
+    bool $replaceExisting = true
+): void
+{
+    if ($replaceExisting) {
+        $delete = $pdo->prepare(
+            'DELETE FROM accommodation_addons WHERE accommodation_id = :id'
+        );
+        $delete->execute(['id' => $accommodationId]);
+    }
+    if ($addons === []) {
+        return;
+    }
+
+    $insert = $pdo->prepare(
+        'INSERT INTO accommodation_addons
+            (accommodation_id, name, description, price)
+         VALUES (:accommodation_id, :name, :description, :price)'
+    );
+    foreach ($addons as $addon) {
+        $insert->execute([
+            'accommodation_id' => $accommodationId,
+            'name' => $addon['name'],
+            'description' => $addon['description'],
+            'price' => $addon['price'],
+        ]);
+    }
+}
+
+function attach_accommodation_addons(PDO $pdo, array $accommodations): array
+{
+    if ($accommodations === []) {
+        return $accommodations;
+    }
+
+    $ids = array_map(
+        static fn (array $accommodation): int => (int) $accommodation['id'],
+        $accommodations
+    );
+    $placeholders = implode(', ', array_fill(0, count($ids), '?'));
+    $query = $pdo->prepare(
+        'SELECT id, accommodation_id, name, description, price
+         FROM accommodation_addons
+         WHERE accommodation_id IN (' . $placeholders . ')
+         ORDER BY accommodation_id, name, id'
+    );
+    $query->execute($ids);
+    $addonsByAccommodation = [];
+    foreach ($query->fetchAll() as $addon) {
+        $addonsByAccommodation[(int) $addon['accommodation_id']][] = [
+            'id' => (int) $addon['id'],
+            'name' => $addon['name'],
+            'description' => $addon['description'],
+            'price' => (float) $addon['price'],
+        ];
+    }
+
+    foreach ($accommodations as &$accommodation) {
+        $accommodation['add_ons'] = $addonsByAccommodation[(int) $accommodation['id']] ?? [];
+    }
+    unset($accommodation);
+
+    return $accommodations;
+}
+
+function validate_requested_addons(mixed $rawAddons): array
+{
+    if (!is_array($rawAddons) || count($rawAddons) > 20) {
+        respond(422, ['error' => 'Choose valid add-ons and quantities.']);
+    }
+
+    $selections = [];
+    foreach ($rawAddons as $selection) {
+        if ($selection instanceof stdClass) {
+            $selection = get_object_vars($selection);
+        }
+        if (!is_array($selection)) {
+            respond(422, ['error' => 'Choose valid add-ons and quantities.']);
+        }
+        $id = filter_var(
+            $selection['id'] ?? null,
+            FILTER_VALIDATE_INT,
+            ['options' => ['min_range' => 1]]
+        );
+        $quantity = filter_var(
+            $selection['quantity'] ?? null,
+            FILTER_VALIDATE_INT,
+            ['options' => ['min_range' => 1, 'max_range' => 20]]
+        );
+        if ($id === false || $quantity === false) {
+            respond(422, ['error' => 'Choose valid add-ons and quantities.']);
+        }
+        if (isset($selections[$id])) {
+            respond(422, ['error' => 'Each add-on can only be selected once.']);
+        }
+        $selections[$id] = $quantity;
+    }
+
+    return $selections;
+}
+
+function attach_reservation_addons(PDO $pdo, array $reservations): array
+{
+    if ($reservations === []) {
+        return $reservations;
+    }
+
+    $ids = array_map(
+        static fn (array $reservation): int => (int) $reservation['id'],
+        $reservations
+    );
+    $placeholders = implode(', ', array_fill(0, count($ids), '?'));
+    $query = $pdo->prepare(
+        'SELECT reservation_id, addon_name, unit_price, quantity, line_total
+         FROM reservation_addons
+         WHERE reservation_id IN (' . $placeholders . ')
+         ORDER BY reservation_id, id'
+    );
+    $query->execute($ids);
+    $addonsByReservation = [];
+    foreach ($query->fetchAll() as $addon) {
+        $addonsByReservation[(int) $addon['reservation_id']][] = [
+            'name' => $addon['addon_name'],
+            'unit_price' => (float) $addon['unit_price'],
+            'quantity' => (int) $addon['quantity'],
+            'line_total' => (float) $addon['line_total'],
+        ];
+    }
+
+    foreach ($reservations as &$reservation) {
+        $reservation['add_ons'] = $addonsByReservation[(int) $reservation['id']] ?? [];
+    }
+    unset($reservation);
+
+    return $reservations;
 }
 
 function record_login_attempt(
@@ -338,6 +583,8 @@ try {
                AND a.capacity >= " . (int) $guestCount . "
              ORDER BY a.id"
         )->fetchAll();
+                $accommodations = attach_accommodation_images(database(), $accommodations);
+        $accommodations = attach_accommodation_addons(database(), $accommodations);
         $reservations = database()->prepare(
             "SELECT accommodation_id,
                     DATE(starts_at) AS starts_on,
@@ -398,37 +645,487 @@ try {
         respond(200, ['accommodations' => $accommodations]);
     }
 
-    if ($method === 'GET' && $route === 'guest/reservations') {
-        $guest = require_role('guest');
-        $query = database()->prepare(
-            'SELECT r.reference_code, r.starts_at, r.ends_at, r.guest_count,
-                    r.total_price, r.status, a.name AS accommodation_name
-             FROM reservations AS r
-             JOIN accommodations AS a ON a.id = r.accommodation_id
-             WHERE r.guest_id = :guest_id
-             ORDER BY r.created_at DESC'
+        if ($method === 'GET' && $route === 'guest/reservations') {
+                $guest = require_role('guest');
+                $query = database()->prepare(
+                        'SELECT r.id, r.reference_code, accommodation.name AS accommodation_name,
+                                        r.starts_at, r.ends_at, r.status, r.total_price,
+                                        r.discount_percent, r.discount_amount,
+                                        r.refund_percent, r.refund_amount,
+                                        r.refund_reason, r.cancellation_fee,
+                                        (SELECT COALESCE(SUM(payment.amount), 0)
+                                         FROM payments AS payment
+                                         WHERE payment.reservation_id = r.id
+                                             AND payment.payment_type <> \'refund\'
+                                             AND payment.status = \'verified\') AS paid_amount,
+                                        (SELECT GROUP_CONCAT(DISTINCT payment.method ORDER BY payment.method SEPARATOR \', \')
+                                         FROM payments AS payment
+                                         WHERE payment.reservation_id = r.id
+                                             AND payment.payment_type <> \'refund\'
+                                             AND payment.status = \'verified\') AS paid_methods,
+                                        (SELECT COALESCE(SUM(payment.amount), 0)
+                                         FROM payments AS payment
+                                         WHERE payment.reservation_id = r.id
+                                             AND payment.payment_type = \'refund\'
+                                             AND payment.status = \'pending\') AS refund_pending,
+                                        (SELECT COALESCE(SUM(payment.amount), 0)
+                                         FROM payments AS payment
+                                         WHERE payment.reservation_id = r.id
+                                             AND payment.payment_type = \'refund\'
+                                             AND payment.status = \'refunded\') AS refund_paid
+                         FROM reservations AS r
+                         JOIN accommodations AS accommodation
+                             ON accommodation.id = r.accommodation_id
+                         WHERE r.guest_id = :guest_id
+                         ORDER BY r.created_at DESC'
+                );
+                $query->execute(['guest_id' => $guest['id']]);
+                respond(200, ['reservations' => $query->fetchAll()]);
+        }
+
+    if (
+        $method === 'GET'
+        && preg_match('#^reservations/([A-Z0-9]+)/payments$#', $route, $paymentsRoute) === 1
+    ) {
+        require_role('staff', 'manager', 'system_admin');
+        $reservationQuery = database()->prepare(
+            'SELECT id FROM reservations WHERE reference_code = :reference'
         );
-        $query->execute(['guest_id' => $guest['id']]);
-        respond(200, ['reservations' => $query->fetchAll()]);
+        $reservationQuery->execute(['reference' => $paymentsRoute[1]]);
+        $reservationId = $reservationQuery->fetchColumn();
+        if ($reservationId === false) {
+            respond(404, ['error' => 'Reservation was not found.']);
+        }
+
+        $paymentsQuery = database()->prepare(
+            'SELECT id, amount, payment_type, method, status, provider_reference
+             FROM payments
+             WHERE reservation_id = :reservation_id
+             ORDER BY created_at, id'
+        );
+        $paymentsQuery->execute(['reservation_id' => $reservationId]);
+        respond(200, ['payments' => $paymentsQuery->fetchAll()]);
+    }
+
+    if ($method === 'POST' && preg_match('#^reservations/([A-Z0-9]+)/payments$#', $route, $paymentsRoute)) {
+        $actor = require_role('staff', 'manager', 'system_admin');
+        $input = request_data();
+        $amountInput = $input['amount'] ?? null;
+        $paymentType = $input['payment_type'] ?? null;
+        $methodName = $input['method'] ?? null;
+        $providerReference = $input['provider_reference'] ?? '';
+        if (
+            !is_numeric($amountInput)
+            || !is_finite((float) $amountInput)
+            || (float) $amountInput <= 0
+            || (float) $amountInput > 99999999.99
+            || !in_array($paymentType, ['deposit', 'balance', 'full_payment'], true)
+            || !is_string($methodName)
+            || trim($methodName) === ''
+            || mb_strlen(trim($methodName)) > 50
+            || !is_string($providerReference)
+            || mb_strlen(trim($providerReference)) > 150
+        ) {
+            respond(422, ['error' => 'Enter a valid payment amount, type, and method.']);
+        }
+
+        $pdo = database();
+        $pdo->beginTransaction();
+        try {
+            $bookingQuery = $pdo->prepare(
+                'SELECT id, status, total_price FROM reservations
+                 WHERE reference_code = :reference FOR UPDATE'
+            );
+            $bookingQuery->execute(['reference' => $paymentsRoute[1]]);
+            $booking = $bookingQuery->fetch();
+            if ($booking === false || $booking['status'] === 'cancelled') {
+                $pdo->rollBack();
+                respond(404, ['error' => 'An active reservation was not found.']);
+            }
+
+            $receivedQuery = $pdo->prepare(
+                "SELECT COALESCE(SUM(CASE
+                    WHEN payment_type = 'refund' AND status = 'refunded' THEN -amount
+                    WHEN payment_type <> 'refund' AND status = 'verified' THEN amount
+                    ELSE 0 END), 0)
+                 FROM payments WHERE reservation_id = :reservation_id"
+            );
+            $receivedQuery->execute(['reservation_id' => $booking['id']]);
+            $netReceived = (float) $receivedQuery->fetchColumn();
+            if ((float) $amountInput > max(0, (float) $booking['total_price'] - $netReceived) + 0.001) {
+                $pdo->rollBack();
+                respond(422, ['error' => 'The recorded payment exceeds the remaining reservation balance.']);
+            }
+
+            $insert = $pdo->prepare(
+                "INSERT INTO payments
+                    (reservation_id, amount, payment_type, method, status,
+                     provider_reference, verified_by, verified_at)
+                 VALUES
+                    (:reservation_id, :amount, :payment_type, :method, 'verified',
+                     :provider_reference, :verified_by, CURRENT_TIMESTAMP)"
+            );
+            $insert->execute([
+                'reservation_id' => $booking['id'],
+                'amount' => number_format((float) $amountInput, 2, '.', ''),
+                'payment_type' => $paymentType,
+                'method' => trim($methodName),
+                'provider_reference' => trim($providerReference) === '' ? null : trim($providerReference),
+                'verified_by' => $actor['id'],
+            ]);
+            $netReceivedAfter = $pdo->prepare(
+                "SELECT COALESCE(SUM(CASE
+                    WHEN payment_type = 'refund' AND status = 'refunded' THEN -amount
+                    WHEN payment_type <> 'refund' AND status = 'verified' THEN amount
+                    ELSE 0 END), 0)
+                 FROM payments WHERE reservation_id = :reservation_id"
+            );
+            $netReceivedAfter->execute(['reservation_id' => $booking['id']]);
+            $reservationConfirmed = $booking['status'] === 'pending'
+                && (float) $netReceivedAfter->fetchColumn() + 0.001 >= (float) $booking['total_price'];
+            if ($reservationConfirmed) {
+                $confirm = $pdo->prepare(
+                    "UPDATE reservations SET status = 'confirmed'
+                     WHERE id = :id AND status = 'pending'"
+                );
+                $confirm->execute(['id' => $booking['id']]);
+            }
+            $history = $pdo->prepare(
+                "INSERT INTO reservation_history
+                    (reservation_id, performed_by, action, new_values)
+                 VALUES (:reservation_id, :performed_by, 'payment_recorded', :new_values)"
+            );
+            $history->execute([
+                'reservation_id' => $booking['id'],
+                'performed_by' => $actor['id'],
+                'new_values' => json_encode([
+                    'amount' => number_format((float) $amountInput, 2, '.', ''),
+                    'payment_type' => $paymentType,
+                    'method' => trim($methodName),
+                    'provider_reference' => trim($providerReference),
+                ], JSON_THROW_ON_ERROR),
+            ]);
+            if ($reservationConfirmed) {
+                $statusHistory = $pdo->prepare(
+                    "INSERT INTO reservation_history
+                        (reservation_id, performed_by, action, new_values)
+                     VALUES (:reservation_id, :performed_by, 'status_changed', :new_values)"
+                );
+                $statusHistory->execute([
+                    'reservation_id' => $booking['id'],
+                    'performed_by' => $actor['id'],
+                    'new_values' => json_encode([
+                        'status' => 'confirmed',
+                        'reason' => 'verified payments cover the reservation total',
+                    ], JSON_THROW_ON_ERROR),
+                ]);
+            }
+            $pdo->commit();
+        } catch (Throwable $error) {
+            if ($pdo->inTransaction()) {
+                $pdo->rollBack();
+            }
+            throw $error;
+        }
+
+        respond(201, [
+            'message' => $reservationConfirmed
+                ? 'Received payment recorded and reservation confirmed.'
+                : 'Received payment recorded.',
+            'payment_id' => (int) $pdo->lastInsertId(),
+            'reservation_status' => $reservationConfirmed ? 'confirmed' : $booking['status'],
+        ]);
+    }
+
+    if ($method === 'POST' && preg_match('#^payments/([1-9][0-9]*)/mark-refunded$#', $route, $refundRoute)) {
+        $actor = require_role('staff', 'manager', 'system_admin');
+        $input = request_data();
+        $providerReference = $input['provider_reference'] ?? null;
+        $methodName = $input['method'] ?? null;
+        if (
+            !is_string($providerReference)
+            || trim($providerReference) === ''
+            || mb_strlen(trim($providerReference)) > 150
+            || !in_array($methodName, ['GCash', 'Maya', 'Bank transfer'], true)
+        ) {
+            respond(422, ['error' => 'Enter the transfer reference for the refund.']);
+        }
+        $pdo = database();
+        $pdo->beginTransaction();
+        $pendingRefundQuery = $pdo->prepare(
+            "SELECT id, reservation_id, amount FROM payments
+             WHERE id = :id AND payment_type = 'refund' AND status = 'pending'
+             FOR UPDATE"
+        );
+        $pendingRefundQuery->execute(['id' => $refundRoute[1]]);
+        $pendingRefund = $pendingRefundQuery->fetch();
+        if ($pendingRefund === false) {
+            $pdo->rollBack();
+            respond(404, ['error' => 'Pending refund was not found.']);
+        }
+        $update = $pdo->prepare(
+                "UPDATE payments SET status = 'refunded', provider_reference = :provider_reference,
+                    method = :method,
+                    verified_by = :verified_by, verified_at = CURRENT_TIMESTAMP
+             WHERE id = :id AND payment_type = 'refund' AND status = 'pending'"
+        );
+        $update->execute([
+            'provider_reference' => trim($providerReference),
+            'method' => $methodName,
+            'verified_by' => $actor['id'],
+            'id' => $refundRoute[1],
+        ]);
+        if ($update->rowCount() !== 1) {
+            $pdo->rollBack();
+            respond(404, ['error' => 'Pending refund was not found.']);
+        }
+        $history = $pdo->prepare(
+            "INSERT INTO reservation_history
+                (reservation_id, performed_by, action, new_values)
+             VALUES (:reservation_id, :performed_by, 'refund_sent', :new_values)"
+        );
+        $history->execute([
+            'reservation_id' => $pendingRefund['reservation_id'],
+            'performed_by' => $actor['id'],
+            'new_values' => json_encode([
+                'amount' => $pendingRefund['amount'],
+                'method' => $methodName,
+                'provider_reference' => trim($providerReference),
+            ], JSON_THROW_ON_ERROR),
+        ]);
+        $pdo->commit();
+        respond(200, ['message' => 'Refund marked sent with the recorded transfer reference.']);
     }
 
     if ($method === 'GET' && $route === 'staff/reservations') {
         require_role('staff', 'manager', 'system_admin');
         $reservations = database()->query(
-            'SELECT r.reference_code, guest.full_name AS guest_name,
+            'SELECT r.id, r.reference_code, guest.full_name AS guest_name,
                     guest.email AS guest_email, guest.phone AS guest_phone,
                     accommodation.id AS accommodation_id,
                     accommodation.name AS accommodation_name,
                     accommodation.pricing_unit,
                     r.starts_at, r.ends_at, r.guest_count, r.status,
-                    r.total_price, r.created_at, r.cancelled_at
+                                        r.total_price, r.discount_percent, r.discount_amount,
+                                        r.refund_percent, r.refund_amount, r.refund_reason,
+                                        r.created_at, r.cancelled_at,
+                                        (SELECT COALESCE(SUM(payment.amount), 0)
+                                         FROM payments AS payment
+                                         WHERE payment.reservation_id = r.id
+                                             AND payment.payment_type <> \'refund\'
+                                             AND payment.status = \'verified\') AS paid_amount,
+                                        (SELECT COALESCE(SUM(payment.amount), 0)
+                                         FROM payments AS payment
+                                         WHERE payment.reservation_id = r.id
+                                             AND payment.payment_type = \'refund\'
+                                             AND payment.status = \'pending\') AS refund_pending,
+                                        (SELECT COALESCE(SUM(payment.amount), 0)
+                                         FROM payments AS payment
+                                         WHERE payment.reservation_id = r.id
+                                             AND payment.payment_type = \'refund\'
+                                             AND payment.status = \'refunded\') AS refund_paid
              FROM reservations AS r
              JOIN users AS guest ON guest.id = r.guest_id
              JOIN accommodations AS accommodation
                ON accommodation.id = r.accommodation_id
              ORDER BY r.created_at DESC'
         )->fetchAll();
+           $reservations = attach_reservation_addons(database(), $reservations);
         respond(200, ['reservations' => $reservations]);
+    }
+
+    if ($method === 'GET' && $route === 'staff/room-readiness') {
+        require_role('staff', 'manager', 'system_admin');
+        $pdo = database();
+        $now = (string) $pdo->query('SELECT CURRENT_TIMESTAMP')->fetchColumn();
+        $rooms = $pdo->query(
+            "SELECT id, name, operational_status
+             FROM accommodations
+             WHERE operational_status <> 'inactive'
+             ORDER BY name"
+        )->fetchAll();
+        $reservations = $pdo->query(
+                        "SELECT accommodation_id, starts_at, ends_at, status
+             FROM reservations
+                         WHERE status IN ('pending', 'confirmed')
+               AND ends_at > CURRENT_TIMESTAMP
+             ORDER BY accommodation_id, starts_at"
+        )->fetchAll();
+        $currentByRoom = [];
+        $nextByRoom = [];
+        foreach ($reservations as $reservation) {
+            $roomId = (int) $reservation['accommodation_id'];
+            if (
+                $reservation['status'] === 'confirmed'
+                && $reservation['starts_at'] <= $now
+                && $reservation['ends_at'] > $now
+            ) {
+                $currentByRoom[$roomId] ??= $reservation;
+            } elseif ($reservation['starts_at'] > $now) {
+                $nextByRoom[$roomId] ??= $reservation;
+            }
+        }
+
+        foreach ($rooms as &$room) {
+            $roomId = (int) $room['id'];
+            $current = $currentByRoom[$roomId] ?? null;
+            $schedule = $current ?? $nextByRoom[$roomId] ?? null;
+            $room['id'] = $roomId;
+            $room['readiness_status'] = $room['operational_status'] !== 'active'
+                ? 'maintenance'
+                : ($current === null ? 'available' : 'in_use');
+            $room['schedule_label'] = $current !== null
+                ? 'Current use'
+                : ($schedule === null ? null : 'Next booking');
+            $room['schedule_status'] = $schedule['status'] ?? null;
+            $room['starts_at'] = $schedule['starts_at'] ?? null;
+            $room['ends_at'] = $schedule['ends_at'] ?? null;
+        }
+        unset($room);
+
+        respond(200, ['rooms' => $rooms]);
+    }
+
+    if ($method === 'GET' && $route === 'team/members') {
+        $user = require_role('staff', 'manager', 'system_admin');
+        $query = database()->prepare(
+            "SELECT member.id, member.full_name, member.role,
+                    (SELECT COUNT(*) FROM team_messages AS message
+                     WHERE message.sender_id = member.id
+                       AND message.recipient_id = :unread_viewer
+                       AND message.read_at IS NULL) AS unread_count,
+                    (SELECT message.body FROM team_messages AS message
+                     WHERE (message.sender_id = :latest_viewer_sent
+                            AND message.recipient_id = member.id)
+                        OR (message.sender_id = member.id
+                            AND message.recipient_id = :latest_viewer_received)
+                     ORDER BY message.id DESC LIMIT 1) AS last_message
+             FROM users AS member
+             WHERE member.id <> :viewer_id
+               AND member.role IN ('staff', 'manager', 'system_admin')
+               AND member.account_status = 'active'
+             ORDER BY FIELD(member.role, 'system_admin', 'manager', 'staff'),
+                      member.full_name"
+        );
+        $query->execute([
+            'unread_viewer' => $user['id'],
+            'latest_viewer_sent' => $user['id'],
+            'latest_viewer_received' => $user['id'],
+            'viewer_id' => $user['id'],
+        ]);
+        $members = $query->fetchAll();
+        foreach ($members as &$member) {
+            $member['id'] = (int) $member['id'];
+            $member['unread_count'] = (int) $member['unread_count'];
+        }
+        unset($member);
+        respond(200, ['members' => $members]);
+    }
+
+    if ($method === 'GET' && $route === 'team/messages') {
+        $user = require_role('staff', 'manager', 'system_admin');
+        $peerId = filter_var(
+            $_GET['peer_id'] ?? null,
+            FILTER_VALIDATE_INT,
+            ['options' => ['min_range' => 1]]
+        );
+        if ($peerId === false || $peerId === null || $peerId === (int) $user['id']) {
+            respond(422, ['error' => 'Choose another team account to open a conversation.']);
+        }
+
+        $peerQuery = database()->prepare(
+            "SELECT id FROM users WHERE id = :id
+             AND role IN ('staff', 'manager', 'system_admin')
+             AND account_status = 'active'"
+        );
+        $peerQuery->execute(['id' => $peerId]);
+        if ($peerQuery->fetchColumn() === false) {
+            respond(404, ['error' => 'That team account is not available.']);
+        }
+
+        $pdo = database();
+        $markRead = $pdo->prepare(
+            'UPDATE team_messages SET read_at = CURRENT_TIMESTAMP
+             WHERE sender_id = :sender_id AND recipient_id = :recipient_id
+               AND read_at IS NULL'
+        );
+        $markRead->execute([
+            'sender_id' => $peerId,
+            'recipient_id' => $user['id'],
+        ]);
+        $query = $pdo->prepare(
+            'SELECT id, sender_id, recipient_id, body, created_at, read_at
+             FROM team_messages
+             WHERE (sender_id = :viewer_sent AND recipient_id = :peer_received)
+                OR (sender_id = :peer_sent AND recipient_id = :viewer_received)
+             ORDER BY id DESC LIMIT 100'
+        );
+        $query->execute([
+            'viewer_sent' => $user['id'],
+            'peer_received' => $peerId,
+            'peer_sent' => $peerId,
+            'viewer_received' => $user['id'],
+        ]);
+        $messages = array_reverse($query->fetchAll());
+        foreach ($messages as &$message) {
+            $message['id'] = (int) $message['id'];
+            $message['sender_id'] = (int) $message['sender_id'];
+            $message['recipient_id'] = (int) $message['recipient_id'];
+            $message['is_mine'] = $message['sender_id'] === (int) $user['id'];
+        }
+        unset($message);
+        respond(200, ['messages' => $messages]);
+    }
+
+    if ($method === 'POST' && $route === 'team/messages') {
+        $user = require_role('staff', 'manager', 'system_admin');
+        $input = request_data();
+        $recipientId = filter_var(
+            $input['recipient_id'] ?? null,
+            FILTER_VALIDATE_INT,
+            ['options' => ['min_range' => 1]]
+        );
+        $body = is_string($input['body'] ?? null) ? trim($input['body']) : '';
+        if (
+            $recipientId === false
+            || $recipientId === null
+            || $recipientId === (int) $user['id']
+            || !valid_text($body, 2000)
+        ) {
+            respond(422, ['error' => 'Choose a team member and enter a message of up to 2,000 characters.']);
+        }
+
+        $peerQuery = database()->prepare(
+            "SELECT id FROM users WHERE id = :id
+             AND role IN ('staff', 'manager', 'system_admin')
+             AND account_status = 'active'"
+        );
+        $peerQuery->execute(['id' => $recipientId]);
+        if ($peerQuery->fetchColumn() === false) {
+            respond(404, ['error' => 'That team account is not available.']);
+        }
+
+        $pdo = database();
+        $insert = $pdo->prepare(
+            'INSERT INTO team_messages (sender_id, recipient_id, body)
+             VALUES (:sender_id, :recipient_id, :body)'
+        );
+        $insert->execute([
+            'sender_id' => $user['id'],
+            'recipient_id' => $recipientId,
+            'body' => $body,
+        ]);
+        $query = $pdo->prepare(
+            'SELECT id, sender_id, recipient_id, body, created_at, read_at
+             FROM team_messages WHERE id = :id'
+        );
+        $query->execute(['id' => $pdo->lastInsertId()]);
+        $message = $query->fetch();
+        $message['id'] = (int) $message['id'];
+        $message['sender_id'] = (int) $message['sender_id'];
+        $message['recipient_id'] = (int) $message['recipient_id'];
+        $message['is_mine'] = true;
+        respond(201, ['message' => $message]);
     }
 
     if ($method === 'POST' && $route === 'guest/reservations') {
@@ -448,6 +1145,7 @@ try {
             FILTER_VALIDATE_INT,
             ['options' => ['min_range' => 1, 'max_range' => 100]]
         );
+        $requestedAddons = validate_requested_addons($input['add_ons'] ?? []);
         if (($input['terms_accepted'] ?? false) !== true) {
             respond(422, ['error' => 'Review and accept the Terms & Services before booking.']);
         }
@@ -503,6 +1201,39 @@ try {
                 respond(422, ['error' => 'The guest count exceeds this accommodation’s capacity.']);
             }
 
+            $selectedAddons = [];
+            if ($requestedAddons !== []) {
+                $addonIds = array_map('intval', array_keys($requestedAddons));
+                $addonPlaceholders = implode(', ', array_fill(0, count($addonIds), '?'));
+                $addonQuery = $pdo->prepare(
+                    'SELECT id, name, price
+                     FROM accommodation_addons
+                     WHERE accommodation_id = ?
+                       AND id IN (' . $addonPlaceholders . ')
+                     FOR UPDATE'
+                );
+                $addonQuery->execute(array_merge([$accommodationId], $addonIds));
+                $availableAddons = [];
+                foreach ($addonQuery->fetchAll() as $addon) {
+                    $availableAddons[(int) $addon['id']] = $addon;
+                }
+                if (count($availableAddons) !== count($requestedAddons)) {
+                    $pdo->rollBack();
+                    respond(422, ['error' => 'One or more selected add-ons are no longer available for this area.']);
+                }
+                foreach ($requestedAddons as $addonId => $quantity) {
+                    $addon = $availableAddons[$addonId];
+                    $unitAddonPrice = number_format((float) $addon['price'], 2, '.', '');
+                    $selectedAddons[] = [
+                        'id' => (int) $addonId,
+                        'name' => $addon['name'],
+                        'unit_price' => $unitAddonPrice,
+                        'quantity' => $quantity,
+                        'line_total' => number_format((float) $unitAddonPrice * $quantity, 2, '.', ''),
+                    ];
+                }
+            }
+
             $start = $arrival->format('Y-m-d');
             $end = $departure->format('Y-m-d');
             if (
@@ -552,7 +1283,9 @@ try {
                 $units = max(1, $units);
             }
             $unitPrice = (float) $accommodation['price'];
-            $totalPrice = number_format($unitPrice * $units, 2, '.', '');
+            $accommodationTotal = $unitPrice * $units;
+            $addonsTotal = array_sum(array_column($selectedAddons, 'line_total'));
+            $totalPrice = number_format($accommodationTotal + $addonsTotal, 2, '.', '');
             $reference = 'RR' . strtoupper(bin2hex(random_bytes(6)));
             $create = $pdo->prepare(
                 "INSERT INTO reservations
@@ -574,6 +1307,25 @@ try {
                 'total_price' => $totalPrice,
             ]);
             $reservationId = (int) $pdo->lastInsertId();
+            if ($selectedAddons !== []) {
+                $saveAddon = $pdo->prepare(
+                    'INSERT INTO reservation_addons
+                        (reservation_id, accommodation_addon_id, addon_name,
+                         unit_price, quantity, line_total)
+                     VALUES (:reservation_id, :addon_id, :name, :unit_price,
+                             :quantity, :line_total)'
+                );
+                foreach ($selectedAddons as $addon) {
+                    $saveAddon->execute([
+                        'reservation_id' => $reservationId,
+                        'addon_id' => $addon['id'],
+                        'name' => $addon['name'],
+                        'unit_price' => $addon['unit_price'],
+                        'quantity' => $addon['quantity'],
+                        'line_total' => $addon['line_total'],
+                    ]);
+                }
+            }
             $history = $pdo->prepare(
                 "INSERT INTO reservation_history
                     (reservation_id, performed_by, action, new_values)
@@ -585,6 +1337,7 @@ try {
                 'new_values' => json_encode([
                     'reference_code' => $reference,
                     'status' => 'pending',
+                    'add_ons' => $selectedAddons,
                     'terms_accepted' => true,
                     'terms_accepted_at' => date(DATE_ATOM),
                 ], JSON_THROW_ON_ERROR),
@@ -605,9 +1358,116 @@ try {
                 'ends_at' => $endAt->format('Y-m-d H:i:s'),
                 'guest_count' => (int) $guestCount,
                 'total_price' => $totalPrice,
+                'add_ons' => $selectedAddons,
                 'status' => 'pending',
             ],
             'message' => 'Your reservation request is pending resort confirmation. No payment has been collected.',
+        ]);
+    }
+
+    if (
+        $method === 'POST'
+        && preg_match('#^guest/reservations/([A-Z0-9]+)/pay$#', $route, $paymentRoute) === 1
+    ) {
+        $guest = require_role('guest');
+        $input = request_data();
+        $referenceInput = $input['reference_code'] ?? null;
+        $methodName = $input['method'] ?? null;
+        if (
+            !is_string($referenceInput)
+            || !hash_equals($paymentRoute[1], trim($referenceInput))
+            || !in_array($methodName, ['GCash', 'Maya', 'Bank transfer'], true)
+        ) {
+            respond(422, ['error' => 'Enter the reservation reference and choose a payment method.']);
+        }
+
+        $pdo = database();
+        $pdo->beginTransaction();
+        try {
+            $bookingQuery = $pdo->prepare(
+                "SELECT id, total_price, status FROM reservations
+                 WHERE reference_code = :reference AND guest_id = :guest_id
+                 FOR UPDATE"
+            );
+            $bookingQuery->execute([
+                'reference' => $paymentRoute[1],
+                'guest_id' => $guest['id'],
+            ]);
+            $booking = $bookingQuery->fetch();
+            if ($booking === false) {
+                $pdo->rollBack();
+                respond(404, ['error' => 'Reservation was not found.']);
+            }
+            if (!in_array($booking['status'], ['pending', 'confirmed'], true)) {
+                $pdo->rollBack();
+                respond(409, ['error' => 'This reservation is no longer available for payment.']);
+            }
+
+            $paidQuery = $pdo->prepare(
+                "SELECT COALESCE(SUM(amount), 0) FROM payments
+                 WHERE reservation_id = :reservation_id
+                   AND payment_type <> 'refund' AND status = 'verified'"
+            );
+            $paidQuery->execute(['reservation_id' => $booking['id']]);
+            $alreadyPaid = (float) $paidQuery->fetchColumn();
+            $amountDue = max(0, round((float) $booking['total_price'] - $alreadyPaid, 2));
+            if ($amountDue <= 0) {
+                $pdo->rollBack();
+                respond(409, ['error' => 'The reservation has no remaining balance.']);
+            }
+
+            $insert = $pdo->prepare(
+                "INSERT INTO payments
+                    (reservation_id, amount, payment_type, method, status,
+                     provider_reference, verified_by, verified_at)
+                 VALUES
+                    (:reservation_id, :amount, 'full_payment', :method, 'verified',
+                     :provider_reference, :verified_by, CURRENT_TIMESTAMP)"
+            );
+            $providerReference = 'PROTO-' . strtoupper(bin2hex(random_bytes(6)));
+            $insert->execute([
+                'reservation_id' => $booking['id'],
+                'amount' => number_format($amountDue, 2, '.', ''),
+                'method' => $methodName,
+                'provider_reference' => $providerReference,
+                'verified_by' => $guest['id'],
+            ]);
+            if ($booking['status'] === 'pending') {
+                $update = $pdo->prepare(
+                    "UPDATE reservations SET status = 'confirmed'
+                     WHERE id = :id AND status = 'pending'"
+                );
+                $update->execute(['id' => $booking['id']]);
+            }
+            $history = $pdo->prepare(
+                "INSERT INTO reservation_history
+                    (reservation_id, performed_by, action, new_values)
+                 VALUES (:reservation_id, :performed_by, 'prototype_payment_confirmed', :new_values)"
+            );
+            $history->execute([
+                'reservation_id' => $booking['id'],
+                'performed_by' => $guest['id'],
+                'new_values' => json_encode([
+                    'status' => 'confirmed',
+                    'amount' => number_format($amountDue, 2, '.', ''),
+                    'method' => $methodName,
+                    'provider_reference' => $providerReference,
+                ], JSON_THROW_ON_ERROR),
+            ]);
+            $pdo->commit();
+        } catch (Throwable $error) {
+            if ($pdo->inTransaction()) {
+                $pdo->rollBack();
+            }
+            throw $error;
+        }
+
+        respond(201, [
+            'message' => 'Payment recorded and reservation confirmed.',
+            'reservation_status' => 'confirmed',
+            'amount' => number_format($amountDue, 2, '.', ''),
+            'method' => $methodName,
+            'provider_reference' => $providerReference,
         ]);
     }
 
@@ -622,14 +1482,22 @@ try {
         $departure = parse_reservation_date($input['departure'] ?? null);
         $arrivalTime = parse_reservation_time($input['arrival_time'] ?? null);
         $departureTime = parse_reservation_time($input['departure_time'] ?? null);
+        $discountInput = $input['discount_percent'] ?? 0;
+        $refundReasonInput = $input['refund_reason'] ?? null;
         if (
             !in_array($status, ['pending', 'confirmed', 'cancelled'], true)
             || $arrival === null
             || $departure === null
             || $arrivalTime === null
             || $departureTime === null
+            || !is_numeric($discountInput)
+            || !is_finite((float) $discountInput)
+            || (float) $discountInput < 0
+            || (float) $discountInput > 100
+            || ($refundReasonInput !== null && !in_array($refundReasonInput, ['owner_fault', 'guest_request'], true))
+            || ($status === 'cancelled' && !in_array($refundReasonInput, ['owner_fault', 'guest_request'], true))
         ) {
-            respond(422, ['error' => 'Choose a valid status and future reservation dates and times.']);
+            respond(422, ['error' => 'Choose a valid status, dates, discount, and cancellation reason.']);
         }
 
         $pdo = database();
@@ -637,7 +1505,9 @@ try {
         try {
             $lookup = $pdo->prepare(
                 'SELECT r.id, r.status, r.starts_at, r.ends_at, r.guest_count,
-                        r.unit_price, r.pricing_unit, r.total_price,
+                    r.unit_price, r.pricing_unit, r.total_price,
+                    r.discount_percent, r.discount_amount,
+                    r.refund_percent, r.refund_amount, r.refund_reason,
                         r.accommodation_id, a.name AS accommodation_name
                  FROM reservations AS r
                  JOIN accommodations AS a ON a.id = r.accommodation_id
@@ -707,17 +1577,67 @@ try {
             if ($booking['pricing_unit'] === 'day') {
                 $units = max(1, $units);
             }
-            $totalPrice = number_format(
-                (float) $booking['unit_price'] * $units,
-                2,
-                '.',
-                ''
+            $addonTotalQuery = $pdo->prepare(
+                'SELECT COALESCE(SUM(line_total), 0)
+                 FROM reservation_addons
+                 WHERE reservation_id = :reservation_id'
             );
+            $addonTotalQuery->execute(['reservation_id' => $booking['id']]);
+            $grossTotal = (float) $booking['unit_price'] * $units
+                + (float) $addonTotalQuery->fetchColumn();
+            $discountPercent = $status === 'confirmed'
+                ? (float) $discountInput
+                : (float) $booking['discount_percent'];
+            $discountAmount = round($grossTotal * $discountPercent / 100, 2);
+            $totalPrice = number_format(max(0, $grossTotal - $discountAmount), 2, '.', '');
+
+                        $receivedQuery = $pdo->prepare(
+                                "SELECT COALESCE(SUM(amount), 0) FROM payments
+                                 WHERE reservation_id = :reservation_id
+                                     AND payment_type <> 'refund' AND status = 'verified'"
+                        );
+                        $receivedQuery->execute(['reservation_id' => $booking['id']]);
+                        $receivedAmount = (float) $receivedQuery->fetchColumn();
+            $existingRefundQuery = $pdo->prepare(
+                "SELECT COALESCE(SUM(amount), 0) FROM payments
+                 WHERE reservation_id = :reservation_id
+                   AND payment_type = 'refund' AND status IN ('pending', 'refunded')"
+            );
+            $existingRefundQuery->execute(['reservation_id' => $booking['id']]);
+            $existingRefunds = max(
+                (float) $booking['refund_amount'],
+                (float) $existingRefundQuery->fetchColumn()
+            );
+
+            $refundPercent = 0.0;
+            $refundReason = null;
+            $refundTarget = 0.0;
+            if ($status === 'cancelled') {
+                $refundReason = $refundReasonInput;
+                $refundPercent = $refundReason === 'owner_fault' ? 100.0 : 85.0;
+                $remainingPaid = max(0, $receivedAmount - $existingRefunds);
+                $refundTarget = round(
+                    $existingRefunds + $remainingPaid * $refundPercent / 100,
+                    2
+                );
+            } elseif ($status === 'confirmed') {
+                $refundTarget = max(0, round($receivedAmount - (float) $totalPrice, 2));
+            }
+            if ($existingRefunds > $refundTarget + 0.001) {
+                $pdo->rollBack();
+                respond(409, ['error' => 'This adjustment cannot be reduced after a refund has already been initiated.']);
+            }
             $cancelledAt = $status === 'cancelled' ? date('Y-m-d H:i:s') : null;
             $update = $pdo->prepare(
                 'UPDATE reservations
                  SET starts_at = :starts_at, ends_at = :ends_at,
                      total_price = :total_price, status = :status,
+                     discount_percent = :discount_percent,
+                     discount_amount = :discount_amount,
+                     cancellation_fee = :cancellation_fee,
+                     refund_percent = :refund_percent,
+                     refund_amount = :refund_amount,
+                     refund_reason = :refund_reason,
                      cancelled_at = :cancelled_at
                  WHERE id = :id'
             );
@@ -726,6 +1646,17 @@ try {
                 'ends_at' => $endAt->format('Y-m-d H:i:s'),
                 'total_price' => $totalPrice,
                 'status' => $status,
+                'discount_percent' => number_format($discountPercent, 2, '.', ''),
+                'discount_amount' => number_format($discountAmount, 2, '.', ''),
+                'cancellation_fee' => number_format(
+                    $status === 'cancelled' ? max(0, $receivedAmount - $refundTarget) : 0,
+                    2,
+                    '.',
+                    ''
+                ),
+                'refund_percent' => number_format($refundPercent, 2, '.', ''),
+                'refund_amount' => number_format($refundTarget, 2, '.', ''),
+                'refund_reason' => $refundReason,
                 'cancelled_at' => $cancelledAt,
                 'id' => $booking['id'],
             ]);
@@ -741,6 +1672,11 @@ try {
                 'starts_at' => $startAt->format('Y-m-d H:i:s'),
                 'ends_at' => $endAt->format('Y-m-d H:i:s'),
                 'total_price' => $totalPrice,
+                'discount_percent' => $discountPercent,
+                'discount_amount' => $discountAmount,
+                'refund_percent' => $refundPercent,
+                'refund_amount' => $refundTarget,
+                'refund_reason' => $refundReason,
             ];
             $history = $pdo->prepare(
                 'INSERT INTO reservation_history
@@ -752,7 +1688,9 @@ try {
                 'performed_by' => $actor['id'],
                 'action' => $status === 'cancelled'
                     ? 'cancelled'
-                    : ($status !== $booking['status'] ? 'status_changed' : 'rescheduled'),
+                    : ($discountPercent > 0 && $status === 'confirmed'
+                        ? 'discount_applied'
+                        : ($status !== $booking['status'] ? 'status_changed' : 'rescheduled')),
                 'old_values' => json_encode($oldValues, JSON_THROW_ON_ERROR),
                 'new_values' => json_encode($newValues, JSON_THROW_ON_ERROR),
             ]);
@@ -1495,7 +2433,7 @@ try {
     }
 
     if ($method === 'POST' && $route === 'auth/update-profile') {
-        $user = require_role('guest');
+        $user = require_role('guest', 'staff', 'manager', 'system_admin');
         $input = request_data();
         $firstNameInput = $input['first_name'] ?? null;
         $lastNameInput = $input['last_name'] ?? '';
@@ -1528,20 +2466,50 @@ try {
             respond(409, ['error' => 'That phone number is blocked from use.']);
         }
 
+        $changedFields = [];
+        if ($name !== $user['full_name']) {
+            $changedFields[] = 'full_name';
+        }
+        if ($phone !== $user['phone']) {
+            $changedFields[] = 'phone';
+        }
+
+        $pdo->beginTransaction();
         try {
             $update = $pdo->prepare(
                 'UPDATE users
                  SET full_name = :name, phone = :phone
-                 WHERE id = :id AND role = \'guest\' AND account_status = \'active\''
+                 WHERE id = :id
+                   AND role IN (\'guest\', \'staff\', \'manager\', \'system_admin\')
+                   AND account_status = \'active\''
             );
             $update->execute([
                 'name' => $name,
                 'phone' => $phone,
                 'id' => $user['id'],
             ]);
+            if ($changedFields !== [] && $user['role'] !== 'guest') {
+                record_manager_audit(
+                    $pdo,
+                    (int) $user['id'],
+                    'profile_updated',
+                    'user',
+                    (int) $user['id'],
+                    ['updated_fields' => $changedFields]
+                );
+            }
+            $pdo->commit();
         } catch (PDOException $error) {
+            if ($pdo->inTransaction()) {
+                $pdo->rollBack();
+            }
             if ($error->getCode() === '23000') {
                 respond(409, ['error' => 'That phone number is already used by another account.']);
+            }
+            throw $error;
+        } catch (Throwable $error) {
+            if ($pdo->inTransaction()) {
+                $pdo->rollBack();
             }
             throw $error;
         }
@@ -1641,18 +2609,36 @@ try {
     if ($method === 'GET' && $route === 'manager/dashboard') {
         require_role('manager', 'system_admin');
         $reservations = database()->query(
-            'SELECT r.reference_code, guest.full_name AS guest_name,
+            'SELECT r.id, r.reference_code, guest.full_name AS guest_name,
                     guest.email AS guest_email, guest.phone AS guest_phone,
                     accommodation.id AS accommodation_id,
                     accommodation.name AS accommodation_name,
                     r.starts_at, r.ends_at, r.guest_count, r.status,
-                    r.created_at, r.cancelled_at
+                                        r.total_price, r.discount_percent, r.discount_amount,
+                                        r.refund_percent, r.refund_amount, r.refund_reason,
+                                        r.created_at, r.cancelled_at,
+                                        (SELECT COALESCE(SUM(payment.amount), 0)
+                                         FROM payments AS payment
+                                         WHERE payment.reservation_id = r.id
+                                             AND payment.payment_type <> \'refund\'
+                                             AND payment.status = \'verified\') AS paid_amount,
+                                        (SELECT COALESCE(SUM(payment.amount), 0)
+                                         FROM payments AS payment
+                                         WHERE payment.reservation_id = r.id
+                                             AND payment.payment_type = \'refund\'
+                                             AND payment.status = \'pending\') AS refund_pending,
+                                        (SELECT COALESCE(SUM(payment.amount), 0)
+                                         FROM payments AS payment
+                                         WHERE payment.reservation_id = r.id
+                                             AND payment.payment_type = \'refund\'
+                                             AND payment.status = \'refunded\') AS refund_paid
              FROM reservations AS r
              JOIN users AS guest ON guest.id = r.guest_id
              JOIN accommodations AS accommodation
                ON accommodation.id = r.accommodation_id
              ORDER BY r.created_at DESC'
         )->fetchAll();
+                $reservations = attach_reservation_addons(database(), $reservations);
         $accommodations = database()->query(
             'SELECT accommodation.id, accommodation.type_id,
                     accommodation.name, accommodation.description,
@@ -1672,6 +2658,8 @@ try {
              )
              ORDER BY accommodation.name'
         )->fetchAll();
+        $accommodations = attach_accommodation_images(database(), $accommodations);
+        $accommodations = attach_accommodation_addons(database(), $accommodations);
         $categories = database()->query(
             'SELECT id, name
              FROM accommodation_types
@@ -1700,7 +2688,10 @@ try {
             respond(422, ['error' => 'Confirm creation of this accommodation.']);
         }
 
-        $image = validate_accommodation_image_upload($_FILES['image'] ?? null);
+        $addons = validate_accommodation_addons($input['add_ons'] ?? '[]');
+        $images = validate_accommodation_image_uploads(
+            $_FILES['images'] ?? $_FILES['image'] ?? null
+        );
         $nameInput = $input['name'] ?? null;
         $descriptionInput = $input['description'] ?? '';
         $capacity = filter_var(
@@ -1715,7 +2706,7 @@ try {
         );
         $priceInput = $input['price'] ?? null;
         $pricingUnit = $input['pricing_unit'] ?? null;
-        $isPublic = $input['is_public'] ?? null;
+        $isPublicInput = $input['is_public'] ?? null;
 
         if (
             !valid_text($nameInput, 150)
@@ -1728,7 +2719,7 @@ try {
             || (float) $priceInput < 0
             || (float) $priceInput > 99999999.99
             || !in_array($pricingUnit, ['day', 'night'], true)
-            || !is_bool($isPublic)
+            || !in_array($isPublicInput, ['0', '1'], true)
         ) {
             respond(422, ['error' => 'Enter a name, category, capacity from 1 to 100, valid price, billing unit, and visibility.']);
         }
@@ -1747,7 +2738,7 @@ try {
         $name = trim($nameInput);
         $description = trim($descriptionInput);
         $price = number_format((float) $priceInput, 2, '.', '');
-        $uploadedImagePath = null;
+        $uploadedImagePaths = [];
         $pdo->beginTransaction();
         try {
             $duplicate = $pdo->prepare(
@@ -1773,17 +2764,13 @@ try {
                 'capacity' => $capacity,
                 'price' => $price,
                 'pricing_unit' => $pricingUnit,
-                'is_public' => (int) $isPublic,
+                'is_public' => (int) ($isPublicInput === '1'),
             ]);
             $accommodationId = (int) $pdo->lastInsertId();
-            if ($image !== null) {
-                $savedImage = save_accommodation_image(
-                    $pdo,
-                    $accommodationId,
-                    $name,
-                    $image
-                );
-                $uploadedImagePath = $savedImage['filesystem_path'];
+            replace_accommodation_addons($pdo, $accommodationId, $addons, false);
+            foreach ($images as $image) {
+                $savedImage = save_accommodation_image($pdo, $accommodationId, $name, $image);
+                $uploadedImagePaths[] = $savedImage['filesystem_path'];
             }
             record_manager_audit(
                 $pdo,
@@ -1795,8 +2782,9 @@ try {
                     'name' => $name,
                     'category' => $categoryRow['name'],
                     'capacity' => $capacity,
-                    'is_public' => $isPublic,
-                    'image_changed' => $image !== null,
+                    'is_public' => $isPublicInput === '1',
+                    'image_changed' => $images !== [],
+                    'addon_count' => count($addons),
                 ]
             );
             $pdo->commit();
@@ -1804,8 +2792,8 @@ try {
             if ($pdo->inTransaction()) {
                 $pdo->rollBack();
             }
-            if ($uploadedImagePath !== null && is_file($uploadedImagePath)) {
-                if (!unlink($uploadedImagePath)) {
+            foreach ($uploadedImagePaths as $uploadedImagePath) {
+                if (is_file($uploadedImagePath) && !unlink($uploadedImagePath)) {
                     throw new RuntimeException('The failed accommodation image could not be removed.', 0, $error);
                 }
             }
@@ -1817,8 +2805,8 @@ try {
             if ($pdo->inTransaction()) {
                 $pdo->rollBack();
             }
-            if ($uploadedImagePath !== null && is_file($uploadedImagePath)) {
-                if (!unlink($uploadedImagePath)) {
+            foreach ($uploadedImagePaths as $uploadedImagePath) {
+                if (is_file($uploadedImagePath) && !unlink($uploadedImagePath)) {
                     throw new RuntimeException('The failed accommodation image could not be removed.', 0, $error);
                 }
             }
@@ -1848,6 +2836,10 @@ try {
         if (($input['confirm'] ?? null) !== '1') {
             respond(422, ['error' => 'Confirm the accommodation changes.']);
         }
+        $hasAddonUpdate = array_key_exists('add_ons', $input);
+        $addons = $hasAddonUpdate
+            ? validate_accommodation_addons($input['add_ons'])
+            : [];
         $id = (int) $matches[1];
         $nameInput = $input['name'] ?? null;
         $descriptionInput = $input['description'] ?? '';
@@ -1880,8 +2872,10 @@ try {
             respond(422, ['error' => 'Enter valid accommodation details, category, capacity, price, pricing unit, and visibility.']);
         }
 
-        $image = validate_accommodation_image_upload($_FILES['image'] ?? null);
-        $hasImageUpload = $image !== null;
+        $images = validate_accommodation_image_uploads(
+            $_FILES['images'] ?? $_FILES['image'] ?? null
+        );
+        $hasImageUpload = $images !== [];
 
         $pdo = database();
         $category = $pdo->prepare(
@@ -1895,7 +2889,7 @@ try {
         $name = trim($nameInput);
         $description = trim($descriptionInput);
         $price = number_format((float) $priceInput, 2, '.', '');
-        $uploadedImagePath = null;
+        $uploadedImagePaths = [];
         $pdo->beginTransaction();
         try {
             $lookup = $pdo->prepare(
@@ -1946,6 +2940,9 @@ try {
                 'is_public' => (int) $isPublicInput,
                 'id' => $id,
             ]);
+            if ($hasAddonUpdate) {
+                replace_accommodation_addons($pdo, $id, $addons);
+            }
 
             $changedFields = array_values(array_filter([
                 $accommodation['name'] !== $name ? 'name' : null,
@@ -1959,11 +2956,14 @@ try {
                 (bool) $accommodation['is_public'] !== ($isPublicInput === '1')
                     ? 'visibility'
                     : null,
+                $hasAddonUpdate ? 'add_ons' : null,
             ]));
 
             if ($hasImageUpload) {
-                $savedImage = save_accommodation_image($pdo, $id, $name, $image);
-                $uploadedImagePath = $savedImage['filesystem_path'];
+                foreach ($images as $image) {
+                    $savedImage = save_accommodation_image($pdo, $id, $name, $image);
+                    $uploadedImagePaths[] = $savedImage['filesystem_path'];
+                }
                 $changedFields[] = 'image';
             }
 
@@ -1980,8 +2980,8 @@ try {
             if ($pdo->inTransaction()) {
                 $pdo->rollBack();
             }
-            if ($uploadedImagePath !== null && is_file($uploadedImagePath)) {
-                if (!unlink($uploadedImagePath)) {
+            foreach ($uploadedImagePaths as $uploadedImagePath) {
+                if (is_file($uploadedImagePath) && !unlink($uploadedImagePath)) {
                     error_log('Unable to remove an unreferenced accommodation image after a failed update.');
                 }
             }
@@ -1993,8 +2993,8 @@ try {
             if ($pdo->inTransaction()) {
                 $pdo->rollBack();
             }
-            if ($uploadedImagePath !== null && is_file($uploadedImagePath)) {
-                if (!unlink($uploadedImagePath)) {
+            foreach ($uploadedImagePaths as $uploadedImagePath) {
+                if (is_file($uploadedImagePath) && !unlink($uploadedImagePath)) {
                     error_log('Unable to remove an unreferenced accommodation image after a failed update.');
                 }
             }
@@ -2137,7 +3137,7 @@ try {
         $entries = database()->query(
             'SELECT log.action, log.entity_type, log.entity_id,
                     log.details, log.created_at,
-                    manager.full_name AS manager_name,
+                    manager.full_name AS actor_name,
                     target.full_name AS target_name
              FROM manager_audit_log AS log
              LEFT JOIN users AS manager ON manager.id = log.manager_id
@@ -2932,6 +3932,175 @@ try {
         respond(200, [
             'temporary_password' => $temporaryPassword,
             'message' => 'A temporary password was generated. The account holder must change it after signing in.',
+        ]);
+    }
+
+    if ($method === 'GET' && $route === 'manager/payment-report') {
+        require_role('manager', 'system_admin');
+        $startInput = $_GET['start'] ?? null;
+        $endInput = $_GET['end'] ?? null;
+        $rangeStart = $startInput === null ? null : parse_reservation_date($startInput);
+        $rangeEnd = $endInput === null ? null : parse_reservation_date($endInput);
+        if (
+            ($startInput === null) !== ($endInput === null)
+            || ($startInput !== null && ($rangeStart === null || $rangeEnd === null || $rangeEnd < $rangeStart))
+        ) {
+            respond(422, ['error' => 'Choose a valid payment report date range.']);
+        }
+
+        $sql =
+            "SELECT payment.id, payment.reservation_id, payment.amount, payment.payment_type,
+                    payment.method, payment.status, payment.provider_reference,
+                    payment.verified_at, reservation.reference_code,
+                    accommodation.name AS accommodation_name,
+                    guest.full_name AS guest_name
+             FROM payments AS payment
+             JOIN reservations AS reservation ON reservation.id = payment.reservation_id
+             JOIN accommodations AS accommodation ON accommodation.id = reservation.accommodation_id
+             JOIN users AS guest ON guest.id = reservation.guest_id
+             WHERE ((payment.payment_type <> 'refund' AND payment.status = 'verified')
+                    OR (payment.payment_type = 'refund' AND payment.status = 'refunded'))";
+        $parameters = [];
+        if ($rangeStart !== null && $rangeEnd !== null) {
+            $sql .= ' AND payment.verified_at >= :start_at
+                      AND payment.verified_at < DATE_ADD(:end_at, INTERVAL 1 DAY)';
+            $parameters = [
+                'start_at' => $rangeStart->format('Y-m-d 00:00:00'),
+                'end_at' => $rangeEnd->format('Y-m-d 00:00:00'),
+            ];
+        }
+        $sql .= ' ORDER BY payment.verified_at DESC, payment.id DESC';
+        $query = database()->prepare($sql);
+        $query->execute($parameters);
+        $payments = $query->fetchAll();
+                $adjustmentSql =
+                        "SELECT reservation.id, reservation.reference_code,
+                                        reservation.total_price, reservation.discount_percent,
+                                        reservation.discount_amount, reservation.refund_percent,
+                                        reservation.refund_amount, reservation.refund_reason,
+                                        reservation.status, reservation.updated_at AS verified_at,
+                                        (SELECT COALESCE(SUM(received.amount), 0)
+                                         FROM payments AS received
+                                         WHERE received.reservation_id = reservation.id
+                                             AND received.payment_type <> 'refund'
+                                             AND received.status = 'verified') AS received_amount,
+                                        accommodation.name AS accommodation_name,
+                                        guest.full_name AS guest_name
+                         FROM reservations AS reservation
+                         JOIN accommodations AS accommodation
+                             ON accommodation.id = reservation.accommodation_id
+                         JOIN users AS guest ON guest.id = reservation.guest_id
+                         WHERE (reservation.status = 'cancelled'
+                                        OR (reservation.status = 'confirmed'
+                                                AND reservation.discount_percent > 0))
+                             AND NOT EXISTS (
+                                        SELECT 1 FROM payments AS refund
+                                        WHERE refund.reservation_id = reservation.id
+                                            AND refund.payment_type = 'refund'
+                                            AND refund.status = 'refunded'
+                             )
+                             AND EXISTS (
+                                        SELECT 1 FROM payments AS received
+                                        WHERE received.reservation_id = reservation.id
+                                            AND received.payment_type <> 'refund'
+                                            AND received.status = 'verified'
+                             )";
+                $adjustmentParameters = [];
+                if ($rangeStart !== null && $rangeEnd !== null) {
+                        $adjustmentSql .= ' AND reservation.updated_at >= :adjustment_start
+                                                                AND reservation.updated_at < DATE_ADD(:adjustment_end, INTERVAL 1 DAY)';
+                        $adjustmentParameters = [
+                                'adjustment_start' => $rangeStart->format('Y-m-d 00:00:00'),
+                                'adjustment_end' => $rangeEnd->format('Y-m-d 00:00:00'),
+                        ];
+                }
+                $adjustmentQuery = database()->prepare($adjustmentSql);
+                $adjustmentQuery->execute($adjustmentParameters);
+                $refundAdjustments = $adjustmentQuery->fetchAll();
+        $receivedByReservation = [];
+        foreach ($payments as $payment) {
+            if ($payment['payment_type'] !== 'refund') {
+                $reservationId = (int) $payment['reservation_id'];
+                $receivedByReservation[$reservationId] = ($receivedByReservation[$reservationId] ?? 0)
+                    + (float) $payment['amount'];
+            }
+        }
+        $receivedTotal = 0.0;
+        $refundedTotal = 0.0;
+        $refundedByReservation = [];
+        $reportPayments = [];
+        foreach ($payments as $payment) {
+            $payment['id'] = (int) $payment['id'];
+            $payment['amount'] = (float) $payment['amount'];
+            $reservationId = (int) $payment['reservation_id'];
+            if ($payment['payment_type'] === 'refund') {
+                $availableToRefund = max(
+                    0,
+                    ($receivedByReservation[$reservationId] ?? 0)
+                        - ($refundedByReservation[$reservationId] ?? 0)
+                );
+                $payment['amount'] = min($payment['amount'], $availableToRefund);
+                if ($payment['amount'] <= 0) {
+                    continue;
+                }
+                $refundedByReservation[$reservationId] = ($refundedByReservation[$reservationId] ?? 0)
+                    + $payment['amount'];
+                $refundedTotal += $payment['amount'];
+            } else {
+                $receivedTotal += $payment['amount'];
+            }
+            $reportPayments[] = $payment;
+        }
+        $payments = $reportPayments;
+        foreach ($refundAdjustments as $adjustment) {
+            $amount = (float) $adjustment['refund_amount'];
+            $receivedAmount = (float) $adjustment['received_amount'];
+            if ($amount <= 0) {
+                if ($adjustment['status'] === 'cancelled') {
+                    $refundPercent = (float) $adjustment['refund_percent'];
+                    if ($refundPercent <= 0) {
+                        $refundPercent = $adjustment['refund_reason'] === 'guest_request'
+                            ? 85.0
+                            : 100.0;
+                    }
+                    $amount = round($receivedAmount * $refundPercent / 100, 2);
+                } else {
+                    $amount = max(0, round(
+                        $receivedAmount - (float) $adjustment['total_price'],
+                        2
+                    ));
+                }
+            }
+            $amount = min($amount, $receivedAmount);
+            if ($amount <= 0) {
+                continue;
+            }
+            $payments[] = [
+                'id' => 'adjustment-' . $adjustment['id'],
+                'amount' => $amount,
+                'payment_type' => 'refund',
+                'method' => null,
+                'status' => 'refunded',
+                'provider_reference' => null,
+                'verified_at' => $adjustment['verified_at'],
+                'reference_code' => $adjustment['reference_code'],
+                'accommodation_name' => $adjustment['accommodation_name'],
+                'guest_name' => $adjustment['guest_name'],
+            ];
+            $refundedTotal += $amount;
+        }
+        usort(
+            $payments,
+            static fn (array $left, array $right): int => strcmp(
+                (string) $right['verified_at'],
+                (string) $left['verified_at']
+            )
+        );
+        respond(200, [
+            'payments' => $payments,
+            'received_total' => number_format($receivedTotal, 2, '.', ''),
+            'refunded_total' => number_format($refundedTotal, 2, '.', ''),
+            'net_total' => number_format(max(0, $receivedTotal - $refundedTotal), 2, '.', ''),
         ]);
     }
 

@@ -149,6 +149,7 @@ GRANT SELECT, INSERT, UPDATE ON resort_reservation.* TO 'resort_app'@'localhost'
 DROP USER IF EXISTS 'resort_app'@'127.0.0.1';
 $schema
 GRANT DELETE ON resort_reservation.account_identifier_blocks TO 'resort_app'@'localhost';
+GRANT DELETE ON resort_reservation.accommodation_addons TO 'resort_app'@'localhost';
 $seed
 "@
 

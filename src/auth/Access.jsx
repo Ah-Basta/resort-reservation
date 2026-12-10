@@ -1,11 +1,20 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useId, useRef, useState } from "react";
 import { apiGet, apiPost, getSession } from "./api";
-import { Field, Notice, PageHeading } from "../shared/UI";
+import {
+  Field,
+  Layout,
+  Notice,
+  PageHeading,
+  ThemeControl,
+  WorkspaceAccountControls,
+  useConfirmation,
+} from "../shared/UI";
 import { formatDate, useResort } from "../shared/Store";
 import PhoneNumberField from "../shared/PhoneNumberField";
 import { formatInternationalPhone } from "../shared/phone";
 import StaffDashboard from "../staff/Staff";
 import ManagerDashboard from "../manager/Manager";
+import TeamMessenger from "../shared/TeamMessenger";
 
 function splitAccountName(fullName) {
   const [firstName = "", ...lastNameParts] = fullName.trim().split(/\s+/);
@@ -55,14 +64,55 @@ function loadTurnstile() {
   return window.turnstileScriptPromise;
 }
 
-function PortalFrame({ title, children }) {
+function PortalFrame({
+  title,
+  children,
+  showBack = true,
+  wide = false,
+  accountActions,
+  showThemeControl = true,
+  workspaceRole,
+  accountName,
+  accountRole,
+  onSignOut,
+  active,
+  onNavigate,
+  backLink = false,
+  showTeamMessenger = false,
+}) {
+  if (workspaceRole) {
+    return (
+      <Layout
+        role={workspaceRole}
+        active={active}
+        onNavigate={onNavigate}
+        accountName={accountName}
+        accountRole={accountRole}
+        onSignOut={onSignOut}
+        backLink={backLink}
+      >
+        {title && <PageHeading title={title} />}
+        {children}
+        {showTeamMessenger && <TeamMessenger />}
+      </Layout>
+    );
+  }
+
   return (
-    <main className="portal-frame">
-      <a className="portal-back button secondary" href="#/guest">
-        Back to accommodation
-      </a>
+    <main className={`portal-frame${wide ? " management-portal-frame" : ""}`}>
+      {(accountActions || showThemeControl) && (
+        <div className="portal-account-actions">
+          {accountActions || <ThemeControl />}
+        </div>
+      )}
+      {showBack && (
+        <a className="portal-back button secondary" href="#/guest">
+          Back to accommodation
+        </a>
+      )}
       {title && <PageHeading title={title} />}
       {children}
+      {showTeamMessenger && <TeamMessenger />}
     </main>
   );
 }
@@ -364,7 +414,8 @@ export function GuestRegistration() {
   );
 }
 
-function PasswordChange({ onChanged }) {
+function PasswordChange({ onChanged, compact = false }) {
+  const confirmAction = useConfirmation();
   const [currentPassword, setCurrentPassword] = useState("");
   const [newPassword, setNewPassword] = useState("");
   const [confirmPassword, setConfirmPassword] = useState("");
@@ -378,6 +429,7 @@ function PasswordChange({ onChanged }) {
       setError("The new passwords do not match.");
       return;
     }
+    if (!await confirmAction("Update your password?")) return;
 
     try {
       const response = await apiPost("auth/change-password", {
@@ -394,9 +446,8 @@ function PasswordChange({ onChanged }) {
     }
   }
 
-  return (
-    <section className="panel auth-panel">
-      <h2>Change password</h2>
+  const form = (
+    <>
       {error && <Notice error>{error}</Notice>}
       {notice && <Notice>{notice}</Notice>}
       <form className="stack" onSubmit={submit}>
@@ -426,12 +477,24 @@ function PasswordChange({ onChanged }) {
           Update password
         </button>
       </form>
+    </>
+  );
+
+  return compact ? (
+    <div className="account-password-change">
+      <h4>Change password</h4>
+      {form}
+    </div>
+  ) : (
+    <section className="panel auth-panel">
+      <h2>Change password</h2>
+      {form}
     </section>
   );
 }
 
-function GuestAccountSettings({ user, onUserUpdated }) {
-  const { theme, setTheme, storageError } = useResort();
+function PersonalInformationForm({ user, onUserUpdated }) {
+  const confirmAction = useConfirmation();
   const nameParts = user.full_name.trim().split(/\s+/).filter(Boolean);
   const [form, setForm] = useState({
     first_name: nameParts[0] || "",
@@ -443,6 +506,9 @@ function GuestAccountSettings({ user, onUserUpdated }) {
 
   async function saveProfile(event) {
     event.preventDefault();
+    if (!await confirmAction("Save these changes to your personal information?")) {
+      return;
+    }
     setError("");
     setNotice("");
     try {
@@ -455,77 +521,72 @@ function GuestAccountSettings({ user, onUserUpdated }) {
   }
 
   return (
-    <>
-      <section className="panel auth-panel">
-        <h2>Personal information</h2>
-        {error && <Notice error>{error}</Notice>}
-        {notice && <Notice>{notice}</Notice>}
-        <form className="stack" onSubmit={saveProfile}>
-          <div className="name-fields">
-            <Field label="First name">
-              {(id) => (
-                <input
-                  id={id}
-                  autoComplete="given-name"
-                  maxLength="75"
-                  required
-                  value={form.first_name}
-                  onChange={(event) =>
-                    setForm({ ...form, first_name: event.target.value })
-                  }
-                />
-              )}
-            </Field>
-            <Field label="Last name">
-              {(id) => (
-                <input
-                  id={id}
-                  autoComplete="family-name"
-                  maxLength="75"
-                  value={form.last_name}
-                  onChange={(event) =>
-                    setForm({ ...form, last_name: event.target.value })
-                  }
-                />
-              )}
-            </Field>
-          </div>
-          <Field label="Email address">
+    <section className="panel auth-panel">
+      <h2>Personal information</h2>
+      {error && <Notice error>{error}</Notice>}
+      {notice && <Notice>{notice}</Notice>}
+      <form className="stack" onSubmit={saveProfile}>
+        <div className="name-fields">
+          <Field label="First name">
             {(id) => (
-              <input id={id} type="email" value={user.email} readOnly />
+              <input
+                id={id}
+                autoComplete="given-name"
+                maxLength="75"
+                required
+                value={form.first_name}
+                onChange={(event) =>
+                  setForm({ ...form, first_name: event.target.value })
+                }
+              />
             )}
           </Field>
-          <PhoneNumberField
-            label="Contact phone"
-            value={form.phone}
-            onChange={(phone) => setForm((current) => ({ ...current, phone }))}
-          />
-          <button className="button" type="submit">
-            Save personal information
-          </button>
-        </form>
-      </section>
+          <Field label="Last name">
+            {(id) => (
+              <input
+                id={id}
+                autoComplete="family-name"
+                maxLength="75"
+                value={form.last_name}
+                onChange={(event) =>
+                  setForm({ ...form, last_name: event.target.value })
+                }
+              />
+            )}
+          </Field>
+        </div>
+        <Field label="Email address">
+          {(id) => (
+            <input id={id} type="email" value={user.email} readOnly />
+          )}
+        </Field>
+        <PhoneNumberField
+          label="Contact phone"
+          value={form.phone}
+          onChange={(phone) => setForm((current) => ({ ...current, phone }))}
+        />
+        <button className="button" type="submit">
+          Save personal information
+        </button>
+      </form>
+    </section>
+  );
+}
+
+function GuestAccountSettings({ user, onUserUpdated }) {
+  const { storageError } = useResort();
+
+  return (
+    <div className="guest-account-settings">
+      <PersonalInformationForm user={user} onUserUpdated={onUserUpdated} />
 
       <section className="panel auth-panel">
         <h2>Appearance</h2>
         {storageError && <Notice>{storageError}</Notice>}
-        <p>Choose the display theme for this browser.</p>
-        <Field label="Theme">
-          {(id) => (
-            <select
-              id={id}
-              value={theme}
-              onChange={(event) => setTheme(event.target.value)}
-            >
-              <option value="light">Light</option>
-              <option value="dark">Dark</option>
-            </select>
-          )}
-        </Field>
       </section>
 
       <PasswordChange onChanged={onUserUpdated} />
-    </>
+    </div>
   );
 }
 
@@ -689,12 +750,18 @@ function ManagerStaffPanel({
   isSystemAdmin = false,
   section = "manage",
   currentUserId,
+  onCurrentUserUpdated,
 }) {
+  const confirmAction = useConfirmation();
+  const blockedEmailInputId = useId();
+  const [emailSuggestionsOpen, setEmailSuggestionsOpen] = useState(false);
+  const emailSuggestionControlRef = useRef(null);
   const [accounts, setAccounts] = useState([]);
   const [accountFilter, setAccountFilter] = useState("all");
   const [accountQuery, setAccountQuery] = useState("");
   const [selectedAccountId, setSelectedAccountId] = useState(null);
   const [addingAccount, setAddingAccount] = useState(true);
+  const [showBlockedEmails, setShowBlockedEmails] = useState(false);
   const [editingAccount, setEditingAccount] = useState(false);
   const [accountEditForm, setAccountEditForm] = useState({
     first_name: "",
@@ -729,6 +796,19 @@ function ManagerStaffPanel({
   const [blocksError, setBlocksError] = useState("");
   const [auditEntries, setAuditEntries] = useState([]);
   const [auditError, setAuditError] = useState("");
+
+  useEffect(() => {
+    if (!emailSuggestionsOpen) return undefined;
+
+    function closeEmailSuggestions(event) {
+      if (!emailSuggestionControlRef.current?.contains(event.target)) {
+        setEmailSuggestionsOpen(false);
+      }
+    }
+
+    document.addEventListener("pointerdown", closeEmailSuggestions);
+    return () => document.removeEventListener("pointerdown", closeEmailSuggestions);
+  }, [emailSuggestionsOpen]);
 
   async function refreshStaff() {
     const [
@@ -786,7 +866,7 @@ function ManagerStaffPanel({
     setNotice("");
     setTemporaryPassword("");
     const fullName = `${form.first_name.trim()} ${form.last_name.trim()}`.trim();
-    const confirmed = window.confirm(
+    const confirmed = await confirmAction(
       `Create a new ${form.role} account for ${fullName} (${form.email})?`
     );
     if (!confirmed) return;
@@ -812,7 +892,7 @@ function ManagerStaffPanel({
 
   async function suspendStaff(id) {
     const account = accounts.find((item) => item.id === id);
-    if (!account || !window.confirm(`Suspend access for ${account.full_name}?`)) {
+    if (!account || !await confirmAction(`Suspend access for ${account.full_name}?`)) {
       return;
     }
     setError("");
@@ -842,7 +922,7 @@ function ManagerStaffPanel({
     event.preventDefault();
     if (
       !selectedAccount ||
-      !window.confirm(
+      !await confirmAction(
         `Save these changes to ${selectedAccount.full_name}'s account?`
       )
     ) {
@@ -868,10 +948,10 @@ function ManagerStaffPanel({
     const action = removeBlockIdentifiers
       ? `Remove ${selectedAccount.full_name} and block their email and phone from future sign-ups?`
       : `Remove ${selectedAccount.full_name}? Historical reservation records will be preserved.`;
-    if (!window.confirm(action)) return;
+    if (!await confirmAction(action)) return;
     if (
       removeBlockIdentifiers &&
-      !window.confirm("This will permanently block both identifiers until a manager removes those blocks. Continue?")
+      !await confirmAction("This will permanently block both identifiers until a manager removes those blocks. Continue?")
     ) {
       return;
     }
@@ -898,7 +978,7 @@ function ManagerStaffPanel({
   }
 
   async function activateAccount(account) {
-    if (!window.confirm(`Restore access for ${account.full_name}?`)) return;
+    if (!await confirmAction(`Restore access for ${account.full_name}?`)) return;
     setError("");
     setNotice("");
     try {
@@ -914,7 +994,7 @@ function ManagerStaffPanel({
   }
 
   async function resetAccountPassword(account) {
-    if (!window.confirm(
+    if (!await confirmAction(
       `Generate a temporary password for ${account.full_name}? They will need to change it after signing in.`
     )) {
       return;
@@ -938,7 +1018,7 @@ function ManagerStaffPanel({
   async function addBlockedIdentifier(event) {
     event.preventDefault();
     if (
-      !window.confirm(
+      !await confirmAction(
         `Block ${blockForm.identifier_value} from future sign-ups?`
       )
     ) {
@@ -965,7 +1045,7 @@ function ManagerStaffPanel({
 
   async function removeBlockedIdentifier(block) {
     if (
-      !window.confirm(
+      !await confirmAction(
         `Remove the block on ${block.identifier_value}? It may be used for a new sign-up.`
       )
     ) {
@@ -985,6 +1065,18 @@ function ManagerStaffPanel({
     }
   }
 
+  const emailQuery = blockForm.identifier_value.trim().toLowerCase();
+  const registeredEmailSuggestions = accounts
+    .filter((account) =>
+      account.email &&
+      (!emailQuery || account.email.toLowerCase().startsWith(emailQuery))
+    )
+    .slice(0, 8);
+  const blockedEmails = blocks.filter((block) => block.identifier_type === "email");
+  const blockedEmailQuery = accountQuery.trim().toLowerCase();
+  const filteredBlockedEmails = blockedEmails.filter((block) =>
+    `${block.identifier_value} ${block.reason}`.toLowerCase().includes(blockedEmailQuery)
+  );
   const filteredAccounts = accounts.filter((account) => {
     const categoryMatches =
       accountFilter === "all" || account.role === accountFilter;
@@ -1000,10 +1092,17 @@ function ManagerStaffPanel({
   const selectedAccount = accounts.find(
     (account) => account.id === selectedAccountId
   );
+  const featuredLoginCooldown = securityEvents.find((event) =>
+    String(event.severity).toLowerCase() === "high" &&
+    String(event.event_type).toLowerCase().replaceAll("_", " ").includes("login cooldown")
+  );
+  const remainingSecurityEvents = securityEvents.filter(
+    (event) => event !== featuredLoginCooldown
+  );
 
   return (
     <>
-      {section === "reports" && <section className="panel auth-panel login-activity-grid">
+      {section === "reports" && <section className="panel auth-panel login-activity-grid management-report-panel">
         <div className="login-activity-column">
           <h2>Successful logins · last 24 hours</h2>
           {loginActivityError ? (
@@ -1011,7 +1110,7 @@ function ManagerStaffPanel({
           ) : loginActivity.length === 0 ? (
             <p>No successful logins recorded in the last 24 hours.</p>
           ) : (
-            <div className="staff-list">
+            <div className="staff-list report-activity-list">
               {loginActivity.map((login, index) => (
                 <article
                   className="staff-list-row"
@@ -1027,89 +1126,132 @@ function ManagerStaffPanel({
             </div>
           )}
         </div>
-        <div className="login-activity-column login-activity-suspicious">
-          <h2>Failed and suspicious attempts · last 24 hours</h2>
-          {securityEventsError ? (
-            <Notice error>{securityEventsError}</Notice>
-          ) : securityEvents.length > 0 ? (
-            <div className="staff-list">
-              {securityEvents.map((event) => (
+        <div className="login-activity-column">
+          <h2>Recent account and manager changes</h2>
+          {auditError ? (
+            <Notice error>{auditError}</Notice>
+          ) : auditEntries.length === 0 ? (
+            <p className="empty">No account changes recorded yet.</p>
+          ) : (
+            <div className="staff-list report-activity-list">
+              {auditEntries.map((entry, index) => (
                 <article
                   className="staff-list-row"
-                  key={`${event.event_type}-${event.first_seen_at}`}
+                  key={`${entry.action}-${entry.entity_id}-${entry.created_at}-${index}`}
                 >
                   <div>
-                    <strong>{event.severity} · {event.event_type.replaceAll("_", " ")}</strong>
+                    <strong>{entry.action.replaceAll("_", " ")}</strong>
                     <span>
-                      IP address: {event.ip_address} · {event.details?.failed_attempts ?? 0} failed attempts
-                      {event.details?.distinct_identities
-                        ? ` · ${event.details.distinct_identities} account identifiers`
-                        : ""}
-                    </span>
-                    <small>
-                      {event.occurrences} blocked/throttled requests · latest {event.last_seen_at}
-                    </small>
-                  </div>
-                </article>
-              ))}
-            </div>
-          ) : (
-            <p>No high-risk login alerts in the last 24 hours.</p>
-          )}
-          {loginActivityError ? (
-            <Notice error>{loginActivityError}</Notice>
-          ) : loginAttempts.length === 0 ? (
-            <p>No failed sign-in attempts recorded in the last 24 hours.</p>
-          ) : (
-            <div className="staff-list">
-              {loginAttempts.map((attempt, index) => (
-                <article
-                  className="staff-list-row"
-                  key={`${attempt.identity}-${attempt.attempted_at}-${index}`}
-                >
-                  <div>
-                    <strong>{attempt.identity}</strong>
-                    <span>
-                      IP address: {attempt.ip_address} · {attempt.decision}
-                      {Number(attempt.risk_score) > 0
-                        ? ` · risk score ${attempt.risk_score}`
-                        : ""}
-                    </span>
-                    <small>
-                      {attempt.locked_until
-                        ? `IP cooldown until ${attempt.locked_until}`
-                        : `${attempt.failure_count || 1} recent failures`}
+                      {entry.entity_type}
+                      {entry.entity_id ? ` #${entry.entity_id}` : ""}
                       {" · "}
-                      {attempt.attempted_at}
-                    </small>
+                      {entry.actor_name || "Former account"}
+                      {entry.target_name ? ` changed ${entry.target_name}` : ""}
+                    </span>
+                    {formatAuditDetails(entry.details) && (
+                      <span>{formatAuditDetails(entry.details)}</span>
+                    )}
+                    <small>{entry.created_at}</small>
                   </div>
                 </article>
               ))}
             </div>
           )}
         </div>
+        <div className="login-activity-column login-activity-suspicious">
+          <h2>Failed and suspicious attempts · last 24 hours</h2>
+          {securityEventsError && <Notice error>{securityEventsError}</Notice>}
+          {featuredLoginCooldown && (
+            <article className="featured-login-cooldown" role="status">
+              <strong>High · Login cooldown</strong>
+              <span>
+                IP address: {featuredLoginCooldown.ip_address} · {featuredLoginCooldown.details?.failed_attempts ?? 0} failed attempts
+              </span>
+              <small>
+                {featuredLoginCooldown.occurrences} blocked/throttled requests · latest {featuredLoginCooldown.last_seen_at}
+              </small>
+            </article>
+          )}
+          <div className="report-suspicious-scroll">
+            {remainingSecurityEvents.length > 0 && (
+              <div className="staff-list">
+                {remainingSecurityEvents.map((event) => (
+                  <article
+                    className="staff-list-row"
+                    key={`${event.event_type}-${event.first_seen_at}`}
+                  >
+                    <div>
+                      <strong>{event.severity} · {event.event_type.replaceAll("_", " ")}</strong>
+                      <span>
+                        IP address: {event.ip_address} · {event.details?.failed_attempts ?? 0} failed attempts
+                        {event.details?.distinct_identities
+                          ? ` · ${event.details.distinct_identities} account identifiers`
+                          : ""}
+                      </span>
+                      <small>
+                        {event.occurrences} blocked/throttled requests · latest {event.last_seen_at}
+                      </small>
+                    </div>
+                  </article>
+                ))}
+              </div>
+            )}
+            {loginActivityError ? (
+              <Notice error>{loginActivityError}</Notice>
+            ) : loginAttempts.length > 0 ? (
+              <div className="staff-list">
+                {loginAttempts.map((attempt, index) => (
+                  <article
+                    className="staff-list-row"
+                    key={`${attempt.identity}-${attempt.attempted_at}-${index}`}
+                  >
+                    <div>
+                      <strong>{attempt.identity}</strong>
+                      <span>
+                        IP address: {attempt.ip_address} · {attempt.decision}
+                        {Number(attempt.risk_score) > 0
+                          ? ` · risk score ${attempt.risk_score}`
+                          : ""}
+                      </span>
+                      <small>
+                        {attempt.locked_until
+                          ? `IP cooldown until ${attempt.locked_until}`
+                          : `${attempt.failure_count || 1} recent failures`}
+                        {" · "}
+                        {attempt.attempted_at}
+                      </small>
+                    </div>
+                  </article>
+                ))}
+              </div>
+            ) : remainingSecurityEvents.length === 0 && !featuredLoginCooldown ? (
+              <p>No failed or suspicious attempts in the last 24 hours.</p>
+            ) : null}
+          </div>
+        </div>
       </section>}
 
-      {section === "manage" && <section className="panel auth-panel">
+      {section === "accounts" && <section className="panel auth-panel account-directory-panel">
         <div className="section-title">
           <div>
             <h2>Account directory</h2>
-            <p>Browse registered guests and authorized team accounts.</p>
           </div>
-          <button
-            className="button small"
-            type="button"
-            onClick={() => {
-              setAddingAccount(true);
-              setSelectedAccountId(null);
-              setError("");
-              setNotice("");
-              setTemporaryPassword("");
-              setResetTemporaryPassword("");
-            }}
-          >
-            Add account
-          </button>
+          {!showBlockedEmails && (
+            <button
+              className="button small"
+              type="button"
+              onClick={() => {
+                setAddingAccount(true);
+                setSelectedAccountId(null);
+                setError("");
+                setNotice("");
+                setTemporaryPassword("");
+                setResetTemporaryPassword("");
+              }}
+            >
+              Add account
+            </button>
+          )}
         </div>
         {error && <Notice error>{error}</Notice>}
         {notice && <Notice>{notice}</Notice>}
@@ -1123,11 +1265,15 @@ function ManagerStaffPanel({
               ["system_admin", "System admins"],
             ].map(([filter, label]) => (
               <button
-                className={`account-category${accountFilter === filter ? " active" : ""}`}
+                className={`account-category${!showBlockedEmails && accountFilter === filter ? " active" : ""}`}
                 type="button"
                 key={filter}
-                aria-pressed={accountFilter === filter}
-                onClick={() => setAccountFilter(filter)}
+                aria-pressed={!showBlockedEmails && accountFilter === filter}
+                onClick={() => {
+                  setShowBlockedEmails(false);
+                  setAccountFilter(filter);
+                  setAccountQuery("");
+                }}
               >
                 <span>{label}</span>
                 <span>
@@ -1137,64 +1283,192 @@ function ManagerStaffPanel({
                 </span>
               </button>
             ))}
+            <button
+              className={`account-category account-blocked-toggle${showBlockedEmails ? " active" : ""}`}
+              type="button"
+              aria-pressed={showBlockedEmails}
+              onClick={() => {
+                setShowBlockedEmails(true);
+                setAccountQuery("");
+                setEmailSuggestionsOpen(false);
+              }}
+            >
+              <span>Blocked emails</span>
+              <span>{blockedEmails.length}</span>
+            </button>
           </aside>
           <div className="account-list-pane">
-            <Field label="Search accounts">
+            <Field label={showBlockedEmails ? "Search blocked emails" : "Search accounts"}>
               {(id) => (
                 <input
                   id={id}
                   type="search"
-                  placeholder="Name, email, or phone"
+                  placeholder={showBlockedEmails ? "Email or reason" : "Name, email, or phone"}
                   value={accountQuery}
                   onChange={(event) => setAccountQuery(event.target.value)}
                 />
               )}
             </Field>
-            {filteredAccounts.length === 0 ? (
-              <p className="empty">No accounts match this view.</p>
+            {showBlockedEmails ? (
+              <>
+                {blocksError && <Notice error>{blocksError}</Notice>}
+                {filteredBlockedEmails.length === 0 ? (
+                  <p className="empty">
+                    {blockedEmails.length === 0
+                      ? "No blocked emails."
+                      : "No blocked emails match this search."}
+                  </p>
+                ) : (
+                  <div className="staff-list account-blocked-list">
+                    {filteredBlockedEmails.map((block) => (
+                      <article className="staff-list-row" key={block.id}>
+                        <div>
+                          <strong>{block.identifier_value}</strong>
+                          <span>{block.reason}</span>
+                          <small>Blocked {block.created_at}</small>
+                        </div>
+                        <button
+                          className="button secondary small"
+                          type="button"
+                          onClick={() => removeBlockedIdentifier(block)}
+                        >
+                          Unblock
+                        </button>
+                      </article>
+                    ))}
+                  </div>
+                )}
+              </>
             ) : (
-              <div className="account-list">
-                {filteredAccounts.map((account) => (
-                  <button
-                    className={`account-list-item${selectedAccountId === account.id && !addingAccount ? " selected" : ""}`}
-                    type="button"
-                    key={account.id}
-                    onClick={() => {
-                      setSelectedAccountId(account.id);
-                      setAddingAccount(false);
-                      setEditingAccount(false);
-                      const name = splitAccountName(account.full_name);
-                      setAccountEditForm({
-                        ...name,
-                        email: account.email,
-                        phone: account.phone,
-                      });
-                      setError("");
-                      setNotice("");
-                      setTemporaryPassword("");
-                    }}
-                  >
-                    <span className="account-avatar" aria-hidden="true">
-                      {account.full_name.trim().charAt(0).toUpperCase()}
-                    </span>
-                    <span className="account-list-copy">
-                      <strong>{account.full_name}</strong>
-                      <span>{account.email}</span>
-                      <small>{account.role} · {account.account_status}</small>
-                    </span>
-                  </button>
-                ))}
-              </div>
+              <>
+                {filteredAccounts.length === 0 ? (
+                  <p className="empty">No accounts match this view.</p>
+                ) : (
+                  <div className="account-list">
+                    {filteredAccounts.map((account) => (
+                      <button
+                        className={`account-list-item${selectedAccountId === account.id && !addingAccount ? " selected" : ""}`}
+                        type="button"
+                        key={account.id}
+                        onClick={() => {
+                          setShowBlockedEmails(false);
+                          setSelectedAccountId(account.id);
+                          setAddingAccount(false);
+                          setEditingAccount(false);
+                          const name = splitAccountName(account.full_name);
+                          setAccountEditForm({
+                            ...name,
+                            email: account.email,
+                            phone: account.phone,
+                          });
+                          setError("");
+                          setNotice("");
+                          setTemporaryPassword("");
+                        }}
+                      >
+                        <span className="account-avatar" aria-hidden="true">
+                          {account.full_name.trim().charAt(0).toUpperCase()}
+                        </span>
+                        <span className="account-list-copy">
+                          <strong>{account.full_name}</strong>
+                          <span>{account.email}</span>
+                          <small>{account.role} · {account.account_status}</small>
+                        </span>
+                      </button>
+                    ))}
+                  </div>
+                )}
+              </>
             )}
           </div>
           <div className="account-detail-pane">
-            {addingAccount ? (
+            {showBlockedEmails ? (
+              <>
+                <h3>Block an email address</h3>
+                <form className="stack" onSubmit={addBlockedIdentifier}>
+                  <div className="field email-suggestion-field">
+                    <label htmlFor={blockedEmailInputId}>Email address</label>
+                    <div className="email-suggestion-control" ref={emailSuggestionControlRef}>
+                      <input
+                        id={blockedEmailInputId}
+                        type="email"
+                        autoComplete="off"
+                        required
+                        maxLength="190"
+                        value={blockForm.identifier_value}
+                        onChange={(event) => {
+                          const identifierValue = event.target.value;
+                          setBlockForm((current) => ({
+                            ...current,
+                            identifier_type: "email",
+                            identifier_value: identifierValue,
+                          }));
+                          setEmailSuggestionsOpen(Boolean(identifierValue.trim()));
+                        }}
+                      />
+                      <button
+                        className="email-suggestion-toggle"
+                        type="button"
+                        aria-label={emailSuggestionsOpen ? "Hide registered email suggestions" : "Show registered email suggestions"}
+                        aria-expanded={emailSuggestionsOpen}
+                        aria-controls="registered-email-suggestions"
+                        onClick={() => setEmailSuggestionsOpen((open) => !open)}
+                      >
+                        <span className={`email-suggestion-chevron${emailSuggestionsOpen ? " open" : ""}`} aria-hidden="true" />
+                      </button>
+                      {emailSuggestionsOpen && (
+                        <ul
+                          className="email-suggestion-list"
+                          id="registered-email-suggestions"
+                          aria-label="Registered email suggestions"
+                          role="listbox"
+                        >
+                          {registeredEmailSuggestions.length > 0 ? (
+                            registeredEmailSuggestions.map((account) => (
+                              <li key={account.id} role="option" aria-selected="false">
+                                <button
+                                  className="email-suggestion-option"
+                                  type="button"
+                                  onClick={() => {
+                                    setBlockForm((current) => ({
+                                      ...current,
+                                      identifier_type: "email",
+                                      identifier_value: account.email,
+                                    }));
+                                    setEmailSuggestionsOpen(false);
+                                  }}
+                                >
+                                  <span>{account.email}</span>
+                                  <small>{account.full_name}</small>
+                                </button>
+                              </li>
+                            ))
+                          ) : (
+                            <li className="email-suggestion-empty">No registered emails match.</li>
+                          )}
+                        </ul>
+                      )}
+                    </div>
+                  </div>
+                  <Field label="Reason">
+                    {(id) => (
+                      <input
+                        id={id}
+                        required
+                        maxLength="500"
+                        value={blockForm.reason}
+                        onChange={(event) =>
+                          setBlockForm((current) => ({ ...current, reason: event.target.value }))
+                        }
+                      />
+                    )}
+                  </Field>
+                  <button className="button danger" type="submit">Block email</button>
+                </form>
+              </>
+            ) : addingAccount ? (
               <>
                 <h3>Create an account</h3>
-                <p>
-                  The system generates a one-time temporary password for team
-                  accounts. The account holder must change it at first sign-in.
-                </p>
                 {temporaryPassword && (
                   <div className="temporary-password" role="status">
                     <strong>Temporary password — shown once</strong>
@@ -1346,6 +1620,12 @@ function ManagerStaffPanel({
                     </button>
                   </div>
                 </form>
+                {String(selectedAccount.id) === String(currentUserId) && (
+                  <PasswordChange
+                    onChanged={onCurrentUserUpdated}
+                    compact
+                  />
+                )}
               </>
             ) : selectedAccount ? (
               <>
@@ -1461,123 +1741,6 @@ function ManagerStaffPanel({
         </div>
       </section>}
 
-      {section === "manage" && <section className="panel auth-panel">
-        <h2>Blocked sign-up identifiers</h2>
-        <p>
-          Blocked email addresses and phone numbers cannot be used to create
-          guest or staff accounts. Removing a block allows sign-up again, but
-          does not automatically restore a suspended account.
-        </p>
-        {blocksError && <Notice error>{blocksError}</Notice>}
-        <form className="filter-grid" onSubmit={addBlockedIdentifier}>
-          <Field label="Identifier type">
-            {(id) => (
-              <select
-                id={id}
-                value={blockForm.identifier_type}
-                onChange={(event) =>
-                  setBlockForm({
-                    ...blockForm,
-                    identifier_type: event.target.value,
-                  })
-                }
-              >
-                <option value="email">Email address</option>
-                <option value="phone">Phone number</option>
-              </select>
-            )}
-          </Field>
-          <Field label={blockForm.identifier_type === "email" ? "Email address" : "Phone number"}>
-            {(id) => (
-              <input
-                id={id}
-                type={blockForm.identifier_type === "email" ? "email" : "tel"}
-                required
-                maxLength={blockForm.identifier_type === "email" ? 190 : 30}
-                value={blockForm.identifier_value}
-                onChange={(event) =>
-                  setBlockForm({
-                    ...blockForm,
-                    identifier_value: event.target.value,
-                  })
-                }
-              />
-            )}
-          </Field>
-          <Field label="Reason">
-            {(id) => (
-              <input
-                id={id}
-                required
-                maxLength="500"
-                value={blockForm.reason}
-                onChange={(event) =>
-                  setBlockForm({ ...blockForm, reason: event.target.value })
-                }
-              />
-            )}
-          </Field>
-          <button className="button danger" type="submit">Block identifier</button>
-        </form>
-        {blocks.length === 0 ? (
-          <p className="empty">No blocked identifiers.</p>
-        ) : (
-          <div className="staff-list">
-            {blocks.map((block) => (
-              <article className="staff-list-row" key={block.id}>
-                <div>
-                  <strong>{block.identifier_value}</strong>
-                  <span>{block.identifier_type} · {block.reason}</span>
-                  <small>Blocked {block.created_at}</small>
-                </div>
-                <button
-                  className="button secondary small"
-                  type="button"
-                  onClick={() => removeBlockedIdentifier(block)}
-                >
-                  Unblock
-                </button>
-              </article>
-            ))}
-          </div>
-        )}
-      </section>}
-
-      {section === "reports" && <section className="panel auth-panel">
-        <h2>Recent manager changes</h2>
-        <p>Account additions, edits, suspensions, removals, and identifier blocks are recorded here.</p>
-        {auditError ? (
-          <Notice error>{auditError}</Notice>
-        ) : auditEntries.length === 0 ? (
-          <p className="empty">No manager changes recorded yet.</p>
-        ) : (
-          <div className="staff-list">
-            {auditEntries.map((entry, index) => (
-              <article
-                className="staff-list-row"
-                key={`${entry.action}-${entry.entity_id}-${entry.created_at}-${index}`}
-              >
-                <div>
-                  <strong>{entry.action.replaceAll("_", " ")}</strong>
-                  <span>
-                    {entry.entity_type}
-                    {entry.entity_id ? ` #${entry.entity_id}` : ""}
-                    {" · "}
-                    {entry.manager_name || "Former manager"}
-                    {entry.target_name ? ` changed ${entry.target_name}` : ""}
-                  </span>
-                  {formatAuditDetails(entry.details) && (
-                    <span>
-                      {formatAuditDetails(entry.details)}
-                    </span>
-                  )}
-                  <small>{entry.created_at}</small>
-                </div>
-              </article>
-            ))}
-          </div>
-        )}
-      </section>}
     </>
   );
 }
@@ -1587,7 +1750,10 @@ function AuthorizedPortal({ role, workspace = false }) {
   const [reservations, setReservations] = useState([]);
   const [reservationsError, setReservationsError] = useState("");
   const [turnstileSiteKey, setTurnstileSiteKey] = useState(null);
-  const [managementView, setManagementView] = useState("manage");
+  const [managementView, setManagementView] = useState(
+    role === "system_admin" ? "reports" : "manage"
+  );
+  const [staffWorkspaceView, setStaffWorkspaceView] = useState("reservations");
   const [guestAccountView, setGuestAccountView] = useState("reservations");
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
@@ -1612,6 +1778,9 @@ function AuthorizedPortal({ role, workspace = false }) {
             : sessionUser?.role === role;
           if (hasAccess) {
             setUser(sessionUser);
+            if (sessionUser.role === "system_admin") {
+              setManagementView("reports");
+            }
           } else if (sessionUser) {
             setUnauthorized(true);
           } else {
@@ -1695,6 +1864,24 @@ function AuthorizedPortal({ role, workspace = false }) {
       : role === "guest"
         ? loading ? "" : user ? "Account settings" : "Sign in"
         : workspace ? "Staff workspace" : "Staff sign in";
+  const isManagementWorkspace =
+    workspace && user && (role === "manager" || role === "system_admin");
+  const isStaffWorkspace =
+    workspace && role === "staff" && user && !user.must_change_password;
+  const isGuestAccountWorkspace =
+    role === "guest" && user && !user.must_change_password;
+  const workspaceRole = isStaffWorkspace
+    ? "Staff"
+    : isGuestAccountWorkspace
+      ? "Guest"
+      : undefined;
+  const teamMessengerEnabled = Boolean(
+    user &&
+    !user.must_change_password &&
+    ["staff", "manager", "system_admin"].includes(user.role)
+  );
+  const showPortalAccountControls =
+    user && !user.must_change_password && (role === "guest" || role === "staff");
 
   if (unauthorized) {
     return (
@@ -1709,7 +1896,23 @@ function AuthorizedPortal({ role, workspace = false }) {
   }
 
   return (
-    <PortalFrame title={title}>
+    <PortalFrame
+      title={isManagementWorkspace || isStaffWorkspace ? "" : title}
+      showBack={!isManagementWorkspace}
+      wide={isManagementWorkspace || isStaffWorkspace}
+      showThemeControl={!isManagementWorkspace && !isStaffWorkspace || !user || user.must_change_password}
+      workspaceRole={workspaceRole}
+      accountName={workspaceRole ? user.full_name : undefined}
+      accountRole={workspaceRole === "Guest" ? user.role : undefined}
+      onSignOut={signOut}
+      active={isStaffWorkspace ? staffWorkspaceView : undefined}
+      onNavigate={isStaffWorkspace ? setStaffWorkspaceView : undefined}
+      backLink={Boolean(workspaceRole)}
+      showTeamMessenger={teamMessengerEnabled}
+      accountActions={showPortalAccountControls && !workspaceRole && (
+        <WorkspaceAccountControls accountName={user.full_name} onSignOut={signOut} />
+      )}
+    >
       {loading && <p>Checking your sign-in…</p>}
       {error && <Notice error>{error}</Notice>}
       {!loading && !user && (
@@ -1724,32 +1927,21 @@ function AuthorizedPortal({ role, workspace = false }) {
       )}
       {user && !user.must_change_password && (
         <>
-          <div className="panel auth-panel">
-            <div className="section-title">
-              <div>
-                <h2>{user.full_name.trim().split(/\s+/)[0] || user.full_name}</h2>
-                <p>{user.email} · {user.role}</p>
-              </div>
-              <button
-                className="button secondary"
-                type="button"
-                onClick={signOut}
-              >
-                Sign out
-              </button>
-            </div>
-          </div>
           {role === "manager" || role === "system_admin" ? (
             <>
               <ManagerDashboard
                 role={user.role === "system_admin" ? "System administrator" : "Manager"}
                 view={managementView}
                 onNavigate={setManagementView}
+                backLink={isManagementWorkspace}
+                accountName={user.full_name}
+                onSignOut={signOut}
               >
                 <ManagerStaffPanel
                   isSystemAdmin={user.role === "system_admin"}
                   section={managementView}
                   currentUserId={user.id}
+                  onCurrentUserUpdated={setUser}
                 />
               </ManagerDashboard>
             </>
@@ -1796,9 +1988,17 @@ function AuthorizedPortal({ role, workspace = false }) {
               )}
             </>
           ) : (
-            <>
-              <StaffDashboard />
-            </>
+            workspace ? (
+              staffWorkspaceView === "settings" ? (
+                <>
+                  <PageHeading title="Staff settings" />
+                  <PersonalInformationForm user={user} onUserUpdated={setUser} />
+                  <PasswordChange onChanged={setUser} />
+                </>
+              ) : (
+                  <StaffDashboard view={staffWorkspaceView} />
+              )
+            ) : <StaffDashboard />
           )}
         </>
       )}

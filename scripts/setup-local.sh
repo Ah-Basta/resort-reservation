@@ -114,7 +114,7 @@ SQL
 
 sudo mysql --protocol=socket < database/schema.sql
 sudo mysql --protocol=socket -e \
-    "GRANT DELETE ON resort_reservation.account_identifier_blocks TO 'resort_app'@'localhost';"
+    "GRANT DELETE ON resort_reservation.account_identifier_blocks TO 'resort_app'@'localhost'; GRANT DELETE ON resort_reservation.accommodation_addons TO 'resort_app'@'localhost';"
 sudo mysql --protocol=socket < database/seed.sql
 
 printf '\nChecking the app database connection...\n'
