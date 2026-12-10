@@ -755,10 +755,6 @@ nav {
   margin-bottom: 0;
 }
 
-.page-heading h1 {
-  color: var(--primary-hover);
-}
-
 
 .panel {
   background: var(--surface);
@@ -869,15 +865,14 @@ textarea::placeholder {
 }
 
 .button.secondary {
-  border: 2px solid var(--primary);
+  border-color: var(--border);
   background: var(--surface);
-  color: var(--primary);
+  color: var(--text);
   box-shadow: none;
 }
 
 .button.secondary:hover {
-  background: var(--soft-green);
-  color: var(--primary-hover);
+  background: var(--background);
 }
 
 .button.small {
@@ -4025,16 +4020,5 @@ tbody tr:last-child td {
   .stay-card:hover {
     transform: none;
   }
-  
-  input[type="date"],
-select {
-  height: 48px;
-  min-height: 48px;
-  padding-block: 0;
-}
-
-.page-heading h1 {
-  color: var(--primary-hover);
-}
 
 }
