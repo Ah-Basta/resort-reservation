@@ -231,7 +231,8 @@ nav {
   justify-content: center;
   overflow: hidden;
   padding: 4px;
-  border: 0;
+  border: 2px solid rgb(255 255 255 / 70%);
+  box-shadow: 0 2px 8px rgb(0 0 0 / 20%)
   border-radius: 50%;
   background: var(--surface);
   color: var(--primary);
@@ -351,12 +352,12 @@ textarea::placeholder {
   align-items: center;
   gap: 8px;
   min-height: 44px;
-  padding: 12px 22px;
+  padding: 14px 26px;
   border: 1px solid var(--primary);
   border-radius: 10px;
   background: var(--primary);
   color: var(--on-primary);
-  font-size: 14px;
+  font-size: 15px;
   font-weight: 600;
   line-height: 1.3;
   text-decoration: none;
@@ -370,14 +371,15 @@ textarea::placeholder {
 }
 
 .button.secondary {
-  border-color: var(--border);
+  border: 2px solid var(--primary);
   background: var(--surface);
-  color: var(--text);
+  color: var(--primary);
   box-shadow: none;
 }
 
 .button.secondary:hover {
-  background: var(--background);
+  background: var(--soft-green);
+  color: var(--primary-hover);
 }
 
 .button.small {
