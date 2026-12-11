@@ -38,10 +38,20 @@ expect(
     'remembered device does not suppress a shared-IP spray alert'
 );
 
-expect(login_cooldown_seconds(5) === 0, 'cooldown starts only after five failed passwords');
-expect(login_cooldown_seconds(6) === 30, 'sixth failed password starts a 30 second cooldown');
-expect(login_cooldown_seconds(7) === 60, 'next failed password doubles cooldown to 60 seconds');
-expect(login_cooldown_seconds(8) === 120, 'next failed password doubles cooldown to 120 seconds');
-expect(login_cooldown_seconds(30) === 86400, 'cooldown has a 24 hour maximum');
+expect(login_cooldown_seconds(9, 0) === 0, 'first nine failed passwords do not trigger a cooldown');
+expect(login_cooldown_seconds(10, 0) === 30, 'tenth failed password starts a 30 second cooldown');
+expect(login_cooldown_seconds(10, 1) === 60, 'second lockout doubles the cooldown to 60 seconds');
+expect(login_cooldown_seconds(10, 2) === 120, 'third lockout doubles the cooldown to 120 seconds');
+expect(login_cooldown_seconds(10, 12) === 86400, 'cooldown has a 24 hour maximum');
+
+$afterCooldown = next_login_lockout_state(10, 1, true, true);
+expect($afterCooldown['failure_count'] === 1, 'first failure after cooldown starts a fresh ten-try cycle');
+expect($afterCooldown['lockout_level'] === 1, 'expired cooldown retains the escalation level');
+expect($afterCooldown['cooldown_seconds'] === 0, 'first failure after cooldown does not immediately relock');
+
+$secondLockout = next_login_lockout_state(9, 1, true, false);
+expect($secondLockout['failure_count'] === 10, 'next lockout occurs after ten new failed passwords');
+expect($secondLockout['lockout_level'] === 2, 'new lockout advances the escalation level');
+expect($secondLockout['cooldown_seconds'] === 60, 'new lockout doubles the waiting time');
 
 fwrite(STDOUT, "Login risk classifier checks passed.\n");

@@ -86,13 +86,19 @@ Existing installations should apply the login activity and cooldown migration on
 sudo mysql --protocol=socket < database/login-security-activity-migration.sql
 ```
 
+Existing installations should apply the lockout escalation migration once:
+
+```bash
+sudo mysql --protocol=socket < database/login-lockout-escalation-migration.sql
+```
+
 Existing installations should also create the internal team-message table once:
 
 ```bash
 sudo mysql --protocol=socket < database/team-messages-migration.sql
 ```
 
-Fresh installations already include these tables and columns. Manager reports show successful logins, failed attempts, source IP addresses, and recorded manager-change details. After six incorrect passwords from an IP address, sign-in from that IP is paused for 30 seconds; each additional incorrect password after a cooldown doubles the next pause up to 24 hours. The counter resets after 24 hours without a failed password from that IP. This is stored in the local database and does not require a third-party service.
+Fresh installations already include these tables and columns. Manager reports show successful logins, failed attempts, source IP addresses, and recorded manager-change details. After ten incorrect passwords from an IP address, sign-in from that IP is paused for 30 seconds. After each cooldown, the counter starts a new ten-try cycle and the next lockout doubles the wait, up to 24 hours. The counter and escalation level reset after 24 hours without a failed password from that IP. This is stored in the local database and does not require a third-party service.
 
 Guest reservations start as **Pending** and are not treated as booked inventory until staff, a manager, or a system administrator confirms them. Those roles can review guest contact details, change dates and times, confirm, or cancel reservations. Confirming checks for overlapping confirmed bookings; the public availability list then marks those dates unavailable. Reservation changes are recorded in reservation history.
 
@@ -106,6 +112,12 @@ On Windows, apply the migration to an existing installation from PowerShell in t
 
 ```powershell
 Get-Content .\database\login-security-activity-migration.sql | mysql --user=root --password
+```
+
+Apply the lockout escalation migration to an existing Windows installation with:
+
+```powershell
+Get-Content .\database\login-lockout-escalation-migration.sql | mysql --user=root --password
 ```
 
 Create the team-message table on an existing Windows installation with:

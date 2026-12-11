@@ -72,11 +72,34 @@ function classify_login_risk(
     ];
 }
 
-function login_cooldown_seconds(int $failureCount): int
+function login_cooldown_seconds(int $failureCount, int $lockoutLevel): int
 {
-    if ($failureCount < 6) {
+    if ($failureCount < 10) {
         return 0;
     }
 
-    return min(86400, 30 * (2 ** min(12, $failureCount - 6)));
+    return min(86400, 30 * (2 ** min(12, max(0, $lockoutLevel))));
+}
+
+function next_login_lockout_state(
+    int $failureCount,
+    int $lockoutLevel,
+    bool $recent,
+    bool $cooldownExpired
+): array {
+    if (!$recent) {
+        $failureCount = 0;
+        $lockoutLevel = 0;
+    } elseif ($cooldownExpired) {
+        $failureCount = 0;
+    }
+
+    $failureCount++;
+    $cooldownSeconds = login_cooldown_seconds($failureCount, $lockoutLevel);
+
+    return [
+        'failure_count' => $failureCount,
+        'lockout_level' => $lockoutLevel + ($cooldownSeconds > 0 ? 1 : 0),
+        'cooldown_seconds' => $cooldownSeconds,
+    ];
 }

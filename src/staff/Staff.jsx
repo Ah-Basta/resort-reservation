@@ -138,7 +138,6 @@ export default function Staff({ view = "reservations" }) {
         <>
           <PageHeading
             title="Room readiness"
-            subtitle="See which rooms are in use, available, or under maintenance, and when they are scheduled for use."
           />
           {roomsError && <Notice error>{roomsError}</Notice>}
           <section className="panel">
@@ -195,7 +194,6 @@ export default function Staff({ view = "reservations" }) {
         <>
           <PageHeading
             title="Reservation management"
-            subtitle="Review booking requests, contact guests, update dates, and confirm or cancel reservations."
           />
       {message && <Notice>{message}</Notice>}
       {!selected && error && <Notice error>{error}</Notice>}

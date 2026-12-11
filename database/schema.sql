@@ -119,6 +119,7 @@ CREATE TABLE login_attempts (
 CREATE TABLE login_ip_lockouts (
     ip_hash CHAR(64) PRIMARY KEY,
     failure_count INT UNSIGNED NOT NULL DEFAULT 0,
+    lockout_level INT UNSIGNED NOT NULL DEFAULT 0,
     locked_until DATETIME NULL,
     last_failed_at DATETIME NOT NULL,
     INDEX idx_login_ip_lockouts_locked_until (locked_until)

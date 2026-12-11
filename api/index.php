@@ -2088,6 +2088,8 @@ try {
             'SELECT failure_count,
                     last_failed_at >=
                         (CURRENT_TIMESTAMP - INTERVAL 24 HOUR) AS recent,
+                    locked_until IS NOT NULL
+                        AND locked_until <= CURRENT_TIMESTAMP AS cooldown_expired,
                     CASE
                         WHEN locked_until > CURRENT_TIMESTAMP
                         THEN GREATEST(
@@ -2134,7 +2136,7 @@ try {
         }
         $cooldownHistory = $activeLockout !== false
             && (int) $activeLockout['recent'] === 1
-            && (int) $activeLockout['failure_count'] >= 6;
+            && (int) $activeLockout['failure_count'] >= 9;
 
         $deviceCookie = $_COOKIE['resort_device'] ?? '';
         $knownDevice = false;
@@ -2319,22 +2321,30 @@ try {
                     );
                     $createLockout->execute(['ip' => $ipHash]);
                     $lockoutStateQuery = $pdo->prepare(
-                        'SELECT failure_count,
+                        'SELECT failure_count, lockout_level,
                                 last_failed_at >=
-                                    (CURRENT_TIMESTAMP - INTERVAL 24 HOUR) AS recent
+                                    (CURRENT_TIMESTAMP - INTERVAL 24 HOUR) AS recent,
+                                locked_until IS NOT NULL
+                                    AND locked_until <= CURRENT_TIMESTAMP AS cooldown_expired
                          FROM login_ip_lockouts
                          WHERE ip_hash = :ip
                          FOR UPDATE'
                     );
                     $lockoutStateQuery->execute(['ip' => $ipHash]);
                     $lockoutState = $lockoutStateQuery->fetch();
-                    $failureCount = (int) $lockoutState['recent'] === 1
-                        ? (int) $lockoutState['failure_count'] + 1
-                        : 1;
-                    $cooldownSeconds = login_cooldown_seconds($failureCount);
+                    $nextLockout = next_login_lockout_state(
+                        (int) $lockoutState['failure_count'],
+                        (int) $lockoutState['lockout_level'],
+                        (int) $lockoutState['recent'] === 1,
+                        (int) $lockoutState['cooldown_expired'] === 1
+                    );
+                    $failureCount = $nextLockout['failure_count'];
+                    $lockoutLevel = $nextLockout['lockout_level'];
+                    $cooldownSeconds = $nextLockout['cooldown_seconds'];
                     $saveLockout = $pdo->prepare(
                         'UPDATE login_ip_lockouts
                          SET failure_count = :failure_count,
+                             lockout_level = :lockout_level,
                              last_failed_at = CURRENT_TIMESTAMP,
                              locked_until = ' . ($cooldownSeconds > 0
                                 ? 'DATE_ADD(CURRENT_TIMESTAMP, INTERVAL '
@@ -2344,6 +2354,7 @@ try {
                     );
                     $saveLockout->execute([
                         'failure_count' => $failureCount,
+                        'lockout_level' => $lockoutLevel,
                         'ip' => $ipHash,
                     ]);
                     $pdo->commit();
