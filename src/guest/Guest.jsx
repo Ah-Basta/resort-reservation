@@ -23,6 +23,23 @@ const defaultSearch = {
   category: "all",
 };
 
+function oneMonthAfter(dateValue) {
+  const [year, month, day] = dateValue.split("-").map(Number);
+  const nextMonth = new Date(year, month, 1);
+  const lastDayOfNextMonth = new Date(
+    nextMonth.getFullYear(),
+    nextMonth.getMonth() + 1,
+    0
+  ).getDate();
+  nextMonth.setDate(Math.min(day, lastDayOfNextMonth));
+
+  return [
+    nextMonth.getFullYear(),
+    String(nextMonth.getMonth() + 1).padStart(2, "0"),
+    String(nextMonth.getDate()).padStart(2, "0"),
+  ].join("-");
+}
+
 const formatMoney = (amount) =>
   new Intl.NumberFormat("en-PH", {
     style: "currency",
@@ -300,6 +317,11 @@ export default function Guest({ mobile = false }) {
     event.preventDefault();
     setError("");
 
+    if (search.departure > oneMonthAfter(search.arrival)) {
+      setError("A stay may last up to one month.");
+      return;
+    }
+
     if (
       search.category !== "Lounge room" &&
       search.departure <= search.arrival
@@ -479,6 +501,10 @@ export default function Guest({ mobile = false }) {
   function reviewBooking(event) {
     event.preventDefault();
     setError("");
+    if (bookingDates.departure > oneMonthAfter(bookingDates.arrival)) {
+      setError("A stay may last up to one month.");
+      return;
+    }
     if (!termsAccepted) {
       setError("Please review and accept the Terms & Services to continue.");
       return;
@@ -561,6 +587,9 @@ export default function Guest({ mobile = false }) {
       accountName={accountUser?.full_name}
       accountRole={accountUser?.role}
       onSignOut={signOut}
+      onAccountSettings={() => {
+        window.location.hash = "#/guest-settings";
+      }}
     >
       {error && <Notice error>{error}</Notice>}
       <PageHeading
@@ -591,6 +620,7 @@ export default function Guest({ mobile = false }) {
               type="date"
               name="departure"
               min={addDays(search.arrival, 1)}
+              max={oneMonthAfter(search.arrival)}
               value={search.departure}
               onChange={updateSearch}
               disabled={search.category === "Lounge room"}
@@ -1034,6 +1064,7 @@ export default function Guest({ mobile = false }) {
                           id={id}
                           type="date"
                           min={addDays(bookingDates.arrival, selectedRoom.type === "Spot" ? 0 : 1)}
+                          max={oneMonthAfter(bookingDates.arrival)}
                           value={selectedRoom.type === "Spot" ? bookingDates.arrival : bookingDates.departure}
                           required={selectedRoom.type !== "Spot"}
                           disabled={selectedRoom.type === "Spot"}

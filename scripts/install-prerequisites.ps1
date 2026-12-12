@@ -51,9 +51,27 @@ function Get-MySqlBinDirectory {
 }
 
 $phpCommand = Get-Command php -ErrorAction SilentlyContinue
+if (-not $phpCommand) {
+    $installedPhp = Get-ChildItem -LiteralPath (Join-Path $env:LOCALAPPDATA 'Microsoft\WinGet\Packages') -Filter php.exe -Recurse -ErrorAction SilentlyContinue |
+        Select-Object -First 1
+    if ($installedPhp) {
+        $phpCommand = $installedPhp
+    }
+}
+if (-not $phpCommand) {
+    $installedPhp = Get-ChildItem -LiteralPath (Join-Path $env:LOCALAPPDATA 'Microsoft\WinGet\Packages') -Filter php.exe -Recurse -ErrorAction SilentlyContinue |
+        Select-Object -First 1
+    if ($installedPhp) {
+        $phpCommand = $installedPhp
+        $env:Path = "$($installedPhp.DirectoryName);$env:Path"
+    }
+}
+$phpExe = if ($phpCommand) {
+    if ($phpCommand.PSObject.Properties['Source']) { $phpCommand.Source } else { $phpCommand.FullName }
+} else { $null }
 $phpReady = $false
 if ($phpCommand) {
-    & php -r 'exit(PHP_VERSION_ID >= 80000 ? 0 : 1);'
+    & $phpExe -r 'exit(PHP_VERSION_ID >= 80000 ? 0 : 1);'
     $phpReady = $LASTEXITCODE -eq 0
 }
 if (-not $phpReady) {
@@ -101,14 +119,15 @@ if (-not $phpCommand) {
     Stop-Install 'PHP was installed, but this PowerShell window cannot find it. Close and reopen PowerShell, then run this script again.'
 }
 
-& php -r 'exit(PHP_VERSION_ID >= 80000 ? 0 : 1);'
+$phpExe = if ($phpCommand.Source) { $phpCommand.Source } else { $phpCommand.FullName }
+& $phpExe -r 'exit(PHP_VERSION_ID >= 80000 ? 0 : 1);'
 if ($LASTEXITCODE -ne 0) {
     Stop-Install 'PHP 8 or newer is required. Check which PHP installation is on PATH, then run this script again.'
 }
 
 . (Join-Path $PSScriptRoot 'enable-php-extension.ps1')
-Enable-PHP-Extension 'pdo_mysql' $phpCommand.Source
-Enable-PHP-Extension 'zip' $phpCommand.Source
+Enable-PHP-Extension 'pdo_mysql' $phpExe
+Enable-PHP-Extension 'zip' $phpExe
 
 $mysqlBinDirectory = Get-MySqlBinDirectory
 if ($mysqlBinDirectory) {
@@ -133,7 +152,7 @@ if (@(Get-Service -Name 'MySQL*' -ErrorAction SilentlyContinue).Count -eq 0 -and
     }
 }
 
-foreach ($commandName in @('composer', 'node', 'npm', 'mysql')) {
+foreach ($commandName in @('composer', 'node', 'npm.cmd', 'mysql')) {
     if (-not (Get-Command $commandName -ErrorAction SilentlyContinue)) {
         Stop-Install "$commandName is not available in PATH. Close and reopen PowerShell, then run this script again."
     }

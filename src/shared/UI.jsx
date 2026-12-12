@@ -157,7 +157,22 @@ function accountPanelPath(accountRole) {
   }[accountRole] || "#/sign-in";
 }
 
-function ProfileLink({ accountName, accountRole }) {
+function ProfileLink({
+  accountName,
+  accountRole,
+  onSignOut,
+  onAccountSettings,
+}) {
+  if (accountName && onSignOut) {
+    return (
+      <ProfileMenu
+        accountName={accountName}
+        onSignOut={onSignOut}
+        onAccountSettings={onAccountSettings}
+      />
+    );
+  }
+
   return (
     <a
       className="account-link profile-avatar"
@@ -174,7 +189,7 @@ function ProfileLink({ accountName, accountRole }) {
   );
 }
 
-function ProfileMenu({ accountName, onSignOut }) {
+function ProfileMenu({ accountName, onSignOut, onAccountSettings }) {
   const [open, setOpen] = useState(false);
   const confirmAction = useConfirmation();
 
@@ -191,11 +206,20 @@ function ProfileMenu({ accountName, onSignOut }) {
       <button
         className="account-link profile-avatar"
         type="button"
-        aria-label={`Account options for ${accountName}`}
+        aria-label={onAccountSettings
+          ? `Open account settings for ${accountName}`
+          : `Account options for ${accountName}`}
         aria-haspopup="true"
         aria-expanded={open}
         title={accountName}
-        onClick={() => setOpen(true)}
+        onClick={() => {
+          if (onAccountSettings) {
+            setOpen(false);
+            onAccountSettings();
+          } else {
+            setOpen(true);
+          }
+        }}
       >
         {profileInitials(accountName)}
       </button>
@@ -216,11 +240,19 @@ function ProfileMenu({ accountName, onSignOut }) {
   );
 }
 
-export function WorkspaceAccountControls({ accountName, onSignOut }) {
+export function WorkspaceAccountControls({
+  accountName,
+  onSignOut,
+  onAccountSettings,
+}) {
   return (
     <div className="workspace-account-controls">
       <ThemeControl />
-      <ProfileMenu accountName={accountName} onSignOut={onSignOut} />
+      <ProfileMenu
+        accountName={accountName}
+        onSignOut={onSignOut}
+        onAccountSettings={onAccountSettings}
+      />
     </div>
   );
 }
@@ -480,6 +512,7 @@ export function Layout({
   accountRole,
   backLink = false,
   onSignOut,
+  onAccountSettings,
 }) {
   const { storageError } = useResort();
   const isManagementLayout =
@@ -500,6 +533,7 @@ export function Layout({
             ["manage", "Manage"],
             ["reports", "Reports"],
             ["accounts", "Accounts"],
+            ["settings", "Settings"],
           ];
 
   return (
@@ -511,8 +545,13 @@ export function Layout({
           isWorkspaceLayout ? " management-header-inner" : ""
         }`}>
           {isWorkspaceLayout && backLink && (
-            <a className="button secondary management-header-back" href="#/guest">
-              Back to accommodation
+            <a
+              className="button secondary management-header-back"
+              href="#/guest"
+              aria-label="Back to accommodations"
+              title="Back to accommodations"
+            >
+              ←
             </a>
           )}
           {role !== "Manager" && role !== "System administrator" && !(isWorkspaceLayout && backLink) && (
@@ -526,7 +565,11 @@ export function Layout({
                 }
               }}
             >
-              <strong>Online Reservation</strong>
+              <img
+                className="brand-logo"
+                src="/resort-logo.svg"
+                alt="Resort Reservation"
+              />
             </a>
           )}
 
@@ -557,13 +600,19 @@ export function Layout({
             <div className="header-account-actions">
               <ThemeControl />
               {accountRole === "guest" && accountName && <ReservationNotifications />}
-              <ProfileLink accountName={accountName} accountRole={accountRole} />
+              <ProfileLink
+                accountName={accountName}
+                accountRole={accountRole}
+                onSignOut={onSignOut}
+                onAccountSettings={onAccountSettings}
+              />
             </div>
           ) : isWorkspaceLayout && accountName ? (
             <div className="management-account-actions">
               <WorkspaceAccountControls
                 accountName={accountName}
                 onSignOut={onSignOut}
+                onAccountSettings={onAccountSettings}
               />
             </div>
           ) : role !== "Manager" && role !== "System administrator" ? (
@@ -583,27 +632,51 @@ export function Layout({
 
         {children}
       </main>
-      {role === "Guest" && (
+      {(role === "Guest" || isManagementLayout) && (
         <footer className="site-footer">
-          <div className="site-footer-inner">
-            <section className="footer-contact" aria-label="Manager contact">
-              <h2>Manager</h2>
-              <span>Jopete Olajay</span>
-              <a href="mailto:jopete0909@gmail.com">jopete0909@gmail.com</a>
-              <a href="tel:+639457825639">+63 9457825639</a>
-            </section>
-            <section className="footer-contact" aria-label="Administrator contact">
-              <h2>Administrator</h2>
-              <span>Glen Orido</span>
-              <a href="mailto:glen2710@gmail.com">glen2710@gmail.com</a>
-              <a href="tel:+639171234567">+63 9171234567</a>
-            </section>
-            <section className="footer-contact" aria-label="Social media">
-              <h2>Follow us</h2>
-              <a href="https://facebook.com/yourresort">Facebook</a>
-              <a href="https://www.instagram.com/accounts/login/">Instagram</a>
-            </section>
-          </div>
+          {isManagementLayout ? (
+            <div className="site-footer-inner workspace-footer-inner">
+              <section className="footer-brand" aria-label="Resort Reservation">
+                <strong>Resort Reservation</strong>
+                <span>Management workspace</span>
+              </section>
+              <section className="footer-contact" aria-label="Manager contact">
+                <h2>Manager</h2>
+                <span>Jopete Olajay</span>
+                <a href="mailto:jopete0909@gmail.com">jopete0909@gmail.com</a>
+                <a href="tel:+639457825639">+63 9457825639</a>
+              </section>
+              <section className="footer-contact" aria-label="Administrator contact">
+                <h2>Administrator</h2>
+                <span>Glen Orido</span>
+                <a href="mailto:glen2710@gmail.com">glen2710@gmail.com</a>
+                <a href="tel:+639171234567">+63 9171234567</a>
+              </section>
+              <p className="footer-note">
+                Authorized staff only. © {new Date().getFullYear()} Resort Reservation.
+              </p>
+            </div>
+          ) : (
+            <div className="site-footer-inner">
+              <section className="footer-contact" aria-label="Manager contact">
+                <h2>Manager</h2>
+                <span>Jopete Olajay</span>
+                <a href="mailto:jopete0909@gmail.com">jopete0909@gmail.com</a>
+                <a href="tel:+639457825639">+63 9457825639</a>
+              </section>
+              <section className="footer-contact" aria-label="Administrator contact">
+                <h2>Administrator</h2>
+                <span>Glen Orido</span>
+                <a href="mailto:glen2710@gmail.com">glen2710@gmail.com</a>
+                <a href="tel:+639171234567">+63 9171234567</a>
+              </section>
+              <section className="footer-contact" aria-label="Social media">
+                <h2>Follow us</h2>
+                <a href="https://facebook.com/yourresort">Facebook</a>
+                <a href="https://www.instagram.com/accounts/login/">Instagram</a>
+              </section>
+            </div>
+          )}
         </footer>
       )}
     </div>
@@ -649,8 +722,10 @@ export function Modal({
             className="button secondary small"
             type="button"
             onClick={onClose}
+            aria-label="Close"
+            title="Close"
           >
-            Close
+            ×
           </button>
         )}
       </div>

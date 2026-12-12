@@ -259,6 +259,15 @@ small,
   text-decoration: none;
 }
 
+.brand-logo {
+  display: block;
+  width: 230px;
+  max-width: 180px;
+  height: 56px;
+  object-fit: contain;
+  object-position: left center;
+}
+
 .brand strong {
   font-size: 22px;
   font-weight: 700;
@@ -1621,6 +1630,15 @@ tbody tr:last-child td {
   margin: 0 auto;
 }
 
+.workspace-footer-inner {
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+}
+
+.workspace-footer-inner .footer-note {
+  grid-column: 1 / -1;
+  margin: 0;
+}
+
 .footer-brand,
 .footer-contact {
   display: flex;
@@ -1679,6 +1697,15 @@ tbody tr:last-child td {
   .site-footer-inner {
     grid-template-columns: repeat(2, minmax(0, 1fr));
     gap: 20px;
+  }
+
+  .workspace-footer-inner {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
+  .workspace-footer-inner .footer-note {
+    grid-column: 1 / -1;
+    text-align: left;
   }
 
   .footer-contact:nth-child(2),

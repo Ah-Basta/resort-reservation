@@ -1,0 +1,14 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="230" height="56" viewBox="0 0 230 56" role="img" aria-labelledby="title description">
+  <title id="title">Resort Reservation</title>
+  <desc id="description">Palm and roof resort logo</desc>
+  <g fill="none" stroke="#ffffff" stroke-linecap="round" stroke-linejoin="round">
+    <path d="M17 42h24" stroke-width="3"/>
+    <path d="M21 38V23l8-7 8 7v15" stroke-width="3"/>
+    <path d="M17 25l12-11 12 11" stroke-width="3"/>
+    <path d="M29 16c-2-6 1-10 7-12M29 16c-5-5-10-5-15-2M29 16c4-5 9-6 14-3" stroke-width="2.5"/>
+  </g>
+  <g fill="#ffffff">
+    <text x="51" y="27" font-family="Poppins, Arial, sans-serif" font-size="16" font-weight="700">RESORT</text>
+    <text x="51" y="45" font-family="Poppins, Arial, sans-serif" font-size="13" font-weight="500" letter-spacing="1.4">RESERVATION</text>
+  </g>
+</svg>

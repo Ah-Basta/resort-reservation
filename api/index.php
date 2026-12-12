@@ -492,6 +492,17 @@ function parse_reservation_date(mixed $value): ?DateTimeImmutable
     return $date;
 }
 
+function add_one_calendar_month_clamped(DateTimeImmutable $date): DateTimeImmutable
+{
+    $firstOfNextMonth = $date->modify('first day of next month');
+
+    return $firstOfNextMonth->setDate(
+        (int) $firstOfNextMonth->format('Y'),
+        (int) $firstOfNextMonth->format('n'),
+        min((int) $date->format('j'), (int) $firstOfNextMonth->format('t'))
+    );
+}
+
 function parse_reservation_time(mixed $value): ?string
 {
     if (!is_string($value) || preg_match('/^(?:[01]\d|2[0-3]):[0-5]\d$/', $value) !== 1) {
@@ -1159,6 +1170,11 @@ try {
             || $departure < $arrival
         ) {
             respond(422, ['error' => 'Choose valid dates, times, accommodation, and guest count.']);
+        }
+
+        $departureLimit = add_one_calendar_month_clamped($arrival);
+        if ($departure > $departureLimit) {
+            respond(422, ['error' => 'A stay may last up to one month.']);
         }
 
         $startAt = DateTimeImmutable::createFromFormat(

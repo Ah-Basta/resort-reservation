@@ -5,6 +5,7 @@ import Terms from "./Terms";
 import {
   GuestRegistration,
   GuestPortal,
+  GuestSettings,
   SignInPortal,
   ManagerWorkspace,
   StaffWorkspace,
@@ -18,6 +19,7 @@ const routes = {
   "/guest-register": GuestRegistration,
   "/sign-in": SignInPortal,
   "/guest-login": GuestPortal,
+  "/guest-settings": GuestSettings,
   "/staff": SignInPortal,
   "/staff-login": SignInPortal,
   "/staff/app": StaffWorkspace,

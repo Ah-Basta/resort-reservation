@@ -6,8 +6,13 @@ export default function Terms() {
       <div className="portal-account-actions">
         <ThemeControl />
       </div>
-      <a className="portal-back button secondary" href="#/guest">
-        Back to accommodation
+      <a
+        className="portal-back button secondary"
+        href="#/guest"
+        aria-label="Back to accommodations"
+        title="Back to accommodations"
+      >
+        ←
       </a>
       <PageHeading
         title="Terms & Services"

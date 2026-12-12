@@ -65,6 +65,7 @@ export default function Manager({
   backLink = false,
   accountName,
   onSignOut,
+  onAccountSettings,
   children,
 }) {
   const confirmAction = useConfirmation();
@@ -138,11 +139,17 @@ export default function Manager({
   }
 
   useEffect(() => {
+    if (view === "settings") {
+      setLoading(false);
+      return;
+    }
+
+    setLoading(true);
     refreshDashboard()
       .then(() => setError(""))
       .catch((problem) => setError(problem.message))
       .finally(() => setLoading(false));
-  }, []);
+  }, [view]);
 
   useEffect(() => {
     if (view !== "reports") return undefined;
@@ -454,6 +461,7 @@ export default function Manager({
       backLink={backLink}
       accountName={accountName}
       onSignOut={onSignOut}
+      onAccountSettings={onAccountSettings}
     >
       {children}
       {error && <Notice error>{error}</Notice>}

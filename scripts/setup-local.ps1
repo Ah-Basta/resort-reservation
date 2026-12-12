@@ -8,21 +8,64 @@ function Stop-Setup($message) {
     throw "Setup stopped: $message"
 }
 
-foreach ($commandName in @('php', 'composer', 'node', 'npm', 'mysql')) {
-    if (-not (Get-Command $commandName -ErrorAction SilentlyContinue)) {
-        Stop-Setup "$commandName is not installed or is not in PATH. Follow the Windows installation steps in README.md, then open a new PowerShell window."
+$phpExe = $null
+if (-not $phpExe) {
+    foreach ($xamppPhp in @('C:\xampp\php\php.exe', 'C:\xampp_new1\php\php.exe')) {
+        if (Test-Path -LiteralPath $xamppPhp) {
+            $phpExe = $xamppPhp
+            break
+        }
+    }
+}
+if (-not $phpExe) {
+    $phpCommand = Get-Command php -ErrorAction SilentlyContinue
+    $phpExe = if ($phpCommand) { $phpCommand.Source } else { $null }
+}
+if (-not $phpExe) {
+    $phpExe = Get-ChildItem -LiteralPath (Join-Path $env:LOCALAPPDATA 'Microsoft\WinGet\Packages') -Filter php.exe -Recurse -ErrorAction SilentlyContinue |
+        Select-Object -First 1 -ExpandProperty FullName
+}
+if (-not $phpExe) {
+    Stop-Setup 'PHP is not installed or is not accessible. Run .\scripts\install-prerequisites.ps1 first.'
+}
+$phpBinDirectory = Split-Path -Parent $phpExe
+$env:Path = "$phpBinDirectory;$env:Path"
+
+$composerCommand = Get-Command composer -ErrorAction SilentlyContinue
+$npmCommand = Get-Command npm.cmd -ErrorAction SilentlyContinue
+$mysqlCommand = Get-Command mysql -ErrorAction SilentlyContinue
+$mysqlExe = if ($mysqlCommand) { $mysqlCommand.Source } else { $null }
+if (-not $mysqlExe) {
+    foreach ($mysqlKnownPath in @(
+        (Join-Path $env:ProgramFiles 'MySQL\MySQL Server 8.4\bin\mysql.exe'),
+        'C:\xampp\mysql\bin\mysql.exe',
+        'C:\xampp_new1\mysql\bin\mysql.exe'
+    )) {
+        if (Test-Path -LiteralPath $mysqlKnownPath) {
+            $mysqlExe = $mysqlKnownPath
+            break
+        }
     }
 }
 
-$phpVersion = & php -r 'exit(PHP_VERSION_ID >= 80000 ? 0 : 1);'
+if (-not $composerCommand) {
+    Stop-Setup 'Composer is not installed or is not in PATH. Run .\scripts\install-prerequisites.ps1 first.'
+}
+if (-not $npmCommand) {
+    Stop-Setup 'npm is not installed or is not in PATH. Run .\scripts\install-prerequisites.ps1 first.'
+}
+if (-not $mysqlExe) {
+    Stop-Setup 'MySQL is not installed or is not accessible. Run .\scripts\install-prerequisites.ps1 first.'
+}
+
+$phpVersion = & $phpExe -r 'exit(PHP_VERSION_ID >= 80000 ? 0 : 1);'
 if ($LASTEXITCODE -ne 0) {
     Stop-Setup 'PHP 8 or newer is required.'
 }
 
-$phpCommand = Get-Command php -ErrorAction SilentlyContinue
 . (Join-Path $PSScriptRoot 'enable-php-extension.ps1')
-Enable-PHP-Extension 'pdo_mysql' $phpCommand.Source
-Enable-PHP-Extension 'zip' $phpCommand.Source
+Enable-PHP-Extension 'pdo_mysql' $phpExe
+Enable-PHP-Extension 'zip' $phpExe
 
 $nodeVersionText = (& node --version).Trim().TrimStart('v')
 $nodeMajorText = $nodeVersionText.Split('.')[0]
@@ -32,12 +75,13 @@ if (-not [int]::TryParse($nodeMajorText, [ref]$nodeMajor) -or $nodeMajor -lt 18)
 }
 
 $mysqlServices = @(Get-Service -Name 'MySQL*' -ErrorAction SilentlyContinue)
-if ($mysqlServices.Count -eq 0) {
-    Stop-Setup 'The MySQL Windows service was not found. Install MySQL Server, then run setup again.'
-}
 $mysqlService = $mysqlServices | Where-Object { $_.Status -eq 'Running' } | Select-Object -First 1
-if (-not $mysqlService) {
+if (-not $mysqlService -and $mysqlServices.Count -gt 0) {
     $mysqlService = $mysqlServices | Select-Object -First 1
+}
+$xamppRoot = if ($mysqlExe -match '^(.+)[\\\\/]mysql[\\\\/]bin[\\\\/]mysql\.exe$') { $Matches[1] } else { $null }
+if ($mysqlServices.Count -eq 0 -and -not $xamppRoot) {
+    Stop-Setup 'The MySQL Windows service was not found. Install MySQL Server or XAMPP, then run setup again.'
 }
 
 Write-Host 'Enter the first system administrator details.'
@@ -67,28 +111,42 @@ if ($confirmation -cne 'RESET') {
 }
 
 Write-Host ''
-Write-Host "Starting the MySQL service: $($mysqlService.Name)"
-if ($mysqlService.Status -ne 'Running') {
-    Start-Service -Name $mysqlService.Name
+if ($mysqlService) {
+    Write-Host "Starting the MySQL service: $($mysqlService.Name)"
+    if ($mysqlService.Status -ne 'Running') {
+        Start-Service -Name $mysqlService.Name
+    }
+    try {
+        Set-Service -Name $mysqlService.Name -StartupType Automatic -ErrorAction Stop
+    } catch {
+        Write-Host "MySQL is running. Automatic startup could not be changed without an elevated terminal." -ForegroundColor Yellow
+    }
+} elseif ($xamppRoot) {
+    $xamppStart = Join-Path $xamppRoot 'mysql_start.bat'
+    if (-not (Test-Path -LiteralPath $xamppStart)) {
+        Stop-Setup "XAMPP MySQL launcher was not found at $xamppStart."
+    }
+    Write-Host 'Starting XAMPP MySQL...'
+    Start-Process -FilePath $xamppStart -Wait
+    Start-Sleep -Seconds 3
 }
-Set-Service -Name $mysqlService.Name -StartupType Automatic
 
 Write-Host ''
 Write-Host 'Installing project dependencies...'
-& composer install --no-interaction
+& $composerCommand.Source install --no-interaction
 if ($LASTEXITCODE -ne 0) {
     Stop-Setup 'Composer could not install the PHP dependencies.'
 }
-& npm install
+& $npmCommand.Source install
 if ($LASTEXITCODE -ne 0) {
     Stop-Setup 'npm could not install the JavaScript dependencies.'
 }
 
-$dbPassword = (& php -r 'echo bin2hex(random_bytes(24));').Trim()
+$dbPassword = (& $phpExe -r 'echo bin2hex(random_bytes(24));').Trim()
 if ($LASTEXITCODE -ne 0 -or $dbPassword -notmatch '^[0-9a-f]{48}$') {
     Stop-Setup 'PHP could not generate the database password.'
 }
-$appKey = (& php -r 'echo bin2hex(random_bytes(32));').Trim()
+$appKey = (& $phpExe -r 'echo bin2hex(random_bytes(32));').Trim()
 if ($LASTEXITCODE -ne 0 -or $appKey -notmatch '^[0-9a-f]{64}$') {
     Stop-Setup 'PHP could not generate the app security key.'
 }
@@ -155,21 +213,21 @@ $seed
 
 Write-Host ''
 Write-Host 'Creating the database. MySQL will ask for the MySQL administrator (root) password.'
-$sql | & mysql --user=root --password
+$sql | & $mysqlExe --user=root --password
 if ($LASTEXITCODE -ne 0) {
     Stop-Setup 'MySQL could not create the database. Review the MySQL error above, verify the administrator password, and try setup again.'
 }
 
 Write-Host ''
 Write-Host 'Checking the app database connection...'
-& php -r "require 'api/bootstrap.php'; echo 'Connected as ', database()->query('SELECT CURRENT_USER()')->fetchColumn(), PHP_EOL;"
+& $phpExe -r "require 'api/bootstrap.php'; echo 'Connected as ', database()->query('SELECT CURRENT_USER()')->fetchColumn(), PHP_EOL;"
 if ($LASTEXITCODE -ne 0) {
     Stop-Setup 'The app could not log in to the database. Run this setup again; it will generate and save matching credentials.'
 }
 
 Write-Host ''
 Write-Host 'Creating the system administrator...'
-& php scripts/create-system-admin.php $adminName $adminEmail $adminPhone
+& $phpExe scripts/create-system-admin.php $adminName $adminEmail $adminPhone
 if ($LASTEXITCODE -ne 0) {
     Stop-Setup 'The database is ready, but the system administrator could not be created. Check the details above and run setup again if needed.'
 }

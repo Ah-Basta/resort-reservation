@@ -9,7 +9,7 @@ import {
   WorkspaceAccountControls,
   useConfirmation,
 } from "../shared/UI";
-import { formatDate, useResort } from "../shared/Store";
+import { formatDate } from "../shared/Store";
 import PhoneNumberField from "../shared/PhoneNumberField";
 import { formatInternationalPhone } from "../shared/phone";
 import StaffDashboard from "../staff/Staff";
@@ -75,6 +75,7 @@ function PortalFrame({
   accountName,
   accountRole,
   onSignOut,
+  onAccountSettings,
   active,
   onNavigate,
   backLink = false,
@@ -89,6 +90,7 @@ function PortalFrame({
         accountName={accountName}
         accountRole={accountRole}
         onSignOut={onSignOut}
+        onAccountSettings={onAccountSettings}
         backLink={backLink}
       >
         {title && <PageHeading title={title} />}
@@ -106,8 +108,13 @@ function PortalFrame({
         </div>
       )}
       {showBack && (
-        <a className="portal-back button secondary" href="#/guest">
-          Back to accommodation
+        <a
+          className="portal-back button secondary"
+          href="#/guest"
+          aria-label="Back to accommodations"
+          title="Back to accommodations"
+        >
+          ←
         </a>
       )}
       {title && <PageHeading title={title} />}
@@ -574,19 +581,26 @@ function PersonalInformationForm({ user, onUserUpdated }) {
 }
 
 function GuestAccountSettings({ user, onUserUpdated }) {
-  const { storageError } = useResort();
-
   return (
     <div className="guest-account-settings">
       <PersonalInformationForm user={user} onUserUpdated={onUserUpdated} />
-
-      <section className="panel auth-panel">
-        <h2>Appearance</h2>
-        {storageError && <Notice>{storageError}</Notice>}
-      </section>
-
       <PasswordChange onChanged={onUserUpdated} />
     </div>
+  );
+}
+
+function AdminAccountSettings({ user, onUserUpdated }) {
+  return (
+    <>
+      <PageHeading
+        title="Account settings"
+        subtitle="Manage your personal information and password."
+      />
+      <div className="guest-account-settings">
+        <PersonalInformationForm user={user} onUserUpdated={onUserUpdated} />
+        <PasswordChange onChanged={onUserUpdated} />
+      </div>
+    </>
   );
 }
 
@@ -668,17 +682,17 @@ function LoginForm({ role, onLogin, turnstileSiteKey }) {
 
   return (
     <section className="panel auth-panel">
-      <p>
-        {role === "guest"
-            ? "Sign in to your account. Email verification may be required based on the current sign-up settings."
-          : role === "any"
-          ? "Sign in with your account. You’ll be taken to the page your account is authorized to use."
-          : role === "manager"
-          ? "Manager accounts are created during setup or by an existing manager."
+      {role !== "any" && (
+        <p>
+            {role === "guest"
+              ? "Sign in to your account. Email verification may be required based on the current sign-up settings."
+              : role === "manager"
+                ? "Manager accounts are created during setup or by an existing manager."
             : role === "system_admin"
               ? "System administrator accounts are created through the secure setup command."
             : "Staff accounts are created and authorized by a manager."}
-      </p>
+        </p>
+      )}
       {error && <Notice error>{error}</Notice>}
       {retryAfter > 0 && (
         <p className="hint" role="status">
@@ -1754,7 +1768,11 @@ function AuthorizedPortal({ role, workspace = false }) {
     role === "system_admin" ? "reports" : "manage"
   );
   const [staffWorkspaceView, setStaffWorkspaceView] = useState("reservations");
-  const [guestAccountView, setGuestAccountView] = useState("reservations");
+  const [guestAccountView, setGuestAccountView] = useState(
+    role === "guest" && window.location.hash === "#/guest-settings"
+      ? "settings"
+      : "reservations"
+  );
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
   const [unauthorized, setUnauthorized] = useState(false);
@@ -1905,12 +1923,23 @@ function AuthorizedPortal({ role, workspace = false }) {
       accountName={workspaceRole ? user.full_name : undefined}
       accountRole={workspaceRole === "Guest" ? user.role : undefined}
       onSignOut={signOut}
+      onAccountSettings={isStaffWorkspace
+        ? () => setStaffWorkspaceView("settings")
+        : isManagementWorkspace
+          ? () => setManagementView("settings")
+          : undefined}
       active={isStaffWorkspace ? staffWorkspaceView : undefined}
       onNavigate={isStaffWorkspace ? setStaffWorkspaceView : undefined}
       backLink={Boolean(workspaceRole)}
       showTeamMessenger={teamMessengerEnabled}
       accountActions={showPortalAccountControls && !workspaceRole && (
-        <WorkspaceAccountControls accountName={user.full_name} onSignOut={signOut} />
+        <WorkspaceAccountControls
+          accountName={user.full_name}
+          onSignOut={signOut}
+          onAccountSettings={role === "guest"
+            ? () => setGuestAccountView("settings")
+            : undefined}
+        />
       )}
     >
       {loading && <p>Checking your sign-in…</p>}
@@ -1936,13 +1965,18 @@ function AuthorizedPortal({ role, workspace = false }) {
                 backLink={isManagementWorkspace}
                 accountName={user.full_name}
                 onSignOut={signOut}
+                onAccountSettings={() => setManagementView("settings")}
               >
-                <ManagerStaffPanel
-                  isSystemAdmin={user.role === "system_admin"}
-                  section={managementView}
-                  currentUserId={user.id}
-                  onCurrentUserUpdated={setUser}
-                />
+                {managementView === "settings" ? (
+                  <AdminAccountSettings user={user} onUserUpdated={setUser} />
+                ) : (
+                  <ManagerStaffPanel
+                    isSystemAdmin={user.role === "system_admin"}
+                    section={managementView}
+                    currentUserId={user.id}
+                    onCurrentUserUpdated={setUser}
+                  />
+                )}
               </ManagerDashboard>
             </>
           ) : role === "guest" ? (
@@ -2015,6 +2049,10 @@ export function StaffWorkspace() {
 }
 
 export function GuestPortal() {
+  return <AuthorizedPortal role="guest" />;
+}
+
+export function GuestSettings() {
   return <AuthorizedPortal role="guest" />;
 }
 
